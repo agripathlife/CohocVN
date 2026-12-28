@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "SFMono-Regular", "Liberation Mono", Consolas, Menlo, monospace;
+
+  --color-canvas: #F2F4F7;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #F7F9FB;
+  --color-border-hairline: #D8DFE6;
+  --color-ink: #17202A;
+  --color-ink-muted: #51606E;
+  --color-ink-subtle: #7A8794;
+  --color-blueprint: #0B63B6;
+  --color-blueprint-hover: #094F92;
+  --color-blueprint-soft: #E8F2FC;
+  --color-brass: #B47012;
+  --color-brass-soft: #FDF4E7;
+  --color-alert: #C43B29;
+  --color-alert-soft: #FCECE9;
+  --color-ok: #1D7A56;
+  --color-ok-soft: #E7F6EF;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+/* Thanh cuộn tinh gọn cho bảng thư viện và thông số */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #C6CFD8;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9AA7B4;
+}
+
+/* Kiểu thanh trượt kỹ thuật sạch sẽ */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: #D0D8E0;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 14px;
+  width: 14px;
+  border-radius: 50%;
+  background: #0B63B6;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  margin-top: -5px;
+  transition: transform 120ms ease;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: #D0D8E0;
+}
+
+input[type="range"]::-moz-range-thumb {
+  height: 14px;
+  width: 14px;
+  border-radius: 50%;
+  background: #0B63B6;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

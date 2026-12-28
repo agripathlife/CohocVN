@@ -1,0 +1,6 @@
+{
+  "name": "Co Hoc VN",
+  "description": "Phong thi nghiem nguyen ly co khi thuan tuy 2D/3D voi thao tac cam tay quay truc tiep va ket hop tu do.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
