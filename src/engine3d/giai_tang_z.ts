@@ -19,6 +19,8 @@ export interface ViTriTangZ {
   co_thanh_noi_gan_chot?: boolean;
   // Nếu có thanh truyền gắn vào chốt, đỉnh của thanh đó là bao nhiêu mm để chốt kết thúc khít
   z_dinh_chot_mm?: number;
+  // Danh sách các cổng chốt đang thực sự có mối nối (ví dụ 'chot', 'chot_doi')
+  cong_chot_dang_dung?: string[];
 }
 
 export interface KetQuaTangZ {
@@ -100,6 +102,8 @@ export function tinh_ban_kinh_quet_2d(ct: ChiTietCoKhi): number {
       return (ts.hanh_trinh_mm ?? 64) * 0.65;
     case 'bo_dieu_toc_watt':
       return 48;
+    case 'vat_nang':
+      return Math.max(ts.rong_vat_mm ?? 34, ts.cao_vat_mm ?? 36) * 0.6;
   }
 }
 
@@ -124,9 +128,22 @@ export function giai_tang_z_chong_va_cham(du_an: DuAnCoKhi): KetQuaTangZ {
     }
   }
 
-  // Tính bản đồ các chi tiết chuyển động gắn đồng tâm lên từng trục cố định
+  // Tính bản đồ các chi tiết chuyển động gắn đồng tâm lên từng trục cố định & các thanh chung một cổng chốt
   const gan_vao_truc = new Map<string, string[]>();
   const thanh_gan_vao_chot = new Map<string, string[]>();
+  const thanh_theo_cong_chot = new Map<string, string[]>();
+  const cong_chot_theo_ct = new Map<string, Set<string>>();
+
+  const them_cong_chot = (ct_id: string, cong_id: string, thanh_id: string) => {
+    const ref = `${ct_id}.${cong_id}`;
+    const list_ref = thanh_theo_cong_chot.get(ref) ?? [];
+    if (!list_ref.includes(thanh_id)) list_ref.push(thanh_id);
+    thanh_theo_cong_chot.set(ref, list_ref);
+
+    const set_cong = cong_chot_theo_ct.get(ct_id) ?? new Set<string>();
+    set_cong.add(cong_id);
+    cong_chot_theo_ct.set(ct_id, set_cong);
+  };
 
   for (const rb of du_an.rang_buoc) {
     const ta = tach_tham_chieu(rb.a);
@@ -149,12 +166,14 @@ export function giai_tang_z_chong_va_cham(du_an: DuAnCoKhi): KetQuaTangZ {
       // Ghi nhận thanh nối gắn vào chốt lệch tâm của tay quay, bánh răng, puly, đĩa xích, bánh cóc, bánh đà
       if (ctb.loai === 'thanh_noi' && cta.loai !== 'thanh_noi') {
         const list = thanh_gan_vao_chot.get(cta.id) ?? [];
-        list.push(ctb.id);
+        if (!list.includes(ctb.id)) list.push(ctb.id);
         thanh_gan_vao_chot.set(cta.id, list);
+        them_cong_chot(cta.id, ta.cong_id, ctb.id);
       } else if (cta.loai === 'thanh_noi' && ctb.loai !== 'thanh_noi') {
         const list = thanh_gan_vao_chot.get(ctb.id) ?? [];
-        list.push(cta.id);
+        if (!list.includes(cta.id)) list.push(cta.id);
         thanh_gan_vao_chot.set(ctb.id, list);
+        them_cong_chot(ctb.id, tb.cong_id, cta.id);
       }
     }
   }
@@ -220,6 +239,37 @@ export function giai_tang_z_chong_va_cham(du_an: DuAnCoKhi): KetQuaTangZ {
     }
   }
 
+  // Bước 2b: Đảm bảo nhiều thanh truyền dùng chung 1 chốt luôn xếp tầng Z riêng biệt (không bao giờ z-fighting)
+  const tap_anh_em_chung_chot = new Set<string>();
+  thanh_theo_cong_chot.forEach((ds_thanh, ref) => {
+    if (ds_thanh.length < 2) return;
+    const [chu_id] = ref.split('.');
+    const z_chu = ket_qua[chu_id];
+    const sap_xep = [...ds_thanh].sort((a_id, b_id) => {
+      const ca = map_ct.get(a_id);
+      const cb = map_ct.get(b_id);
+      return (ca?.lop_z ?? 0) - (cb?.lop_z ?? 0) || a_id.localeCompare(b_id);
+    });
+    for (let i = 0; i < sap_xep.length; i++) {
+      for (let j = i + 1; j < sap_xep.length; j++) {
+        tap_anh_em_chung_chot.add(key_cap(sap_xep[i], sap_xep[j]));
+      }
+    }
+    let z_san = z_chu ? z_chu.z_dinh_mm + KHE_HO_MM : KHE_HO_BANG_MM;
+    for (const tid of sap_xep) {
+      const zt = ket_qua[tid];
+      const ct_t = map_ct.get(tid);
+      if (!zt || !ct_t) continue;
+      if (zt.z_day_mm < z_san) {
+        const day = Math.max(5, ct_t.do_day_mm);
+        zt.z_day_mm = z_san;
+        zt.z_dinh_mm = z_san + day;
+        so_va_cham_da_xu_ly++;
+      }
+      z_san = zt.z_dinh_mm + KHE_HO_MM;
+    }
+  });
+
   // Bước 3: Giữ các cặp ăn khớp / đai / cam / Geneva nằm thật sự thẳng mặt phẳng Z với nhau
   for (const rb of du_an.rang_buoc) {
     if (
@@ -244,12 +294,18 @@ export function giai_tang_z_chong_va_cham(du_an: DuAnCoKhi): KetQuaTangZ {
     zb.z_dinh_mm = zb.z_day_mm + day_b;
   }
 
-  // Bước 4: Áp dụng độ lệch Z thủ công (bu_z_mm) người dùng chỉnh từ 2D
+  // Bước 4: Áp dụng độ lệch Z thủ công (bu_z_mm) và vị trí Z tuyệt đối (vi_tri_z_mm)
   for (const ct of cac_ct_dong) {
     const bu = ct.bu_z_mm ?? 0;
-    if (bu !== 0 && ket_qua[ct.id]) {
-      ket_qua[ct.id].z_day_mm += bu;
-      ket_qua[ct.id].z_dinh_mm += bu;
+    const zt = ket_qua[ct.id];
+    if (!zt) continue;
+    if (ct.vi_tri_z_mm !== undefined) {
+      const day = Math.max(5, ct.do_day_mm);
+      zt.z_day_mm = ct.vi_tri_z_mm + bu;
+      zt.z_dinh_mm = zt.z_day_mm + day;
+    } else if (bu !== 0) {
+      zt.z_day_mm += bu;
+      zt.z_dinh_mm += bu;
     }
   }
 
@@ -268,7 +324,7 @@ export function giai_tang_z_chong_va_cham(du_an: DuAnCoKhi): KetQuaTangZ {
       const a = cac_ct_dong[i];
       const b = cac_ct_dong[j];
       const k = key_cap(a.id, b.id);
-      if (nhom_cung_mat.has(k) || tap_chung_chot.has(k)) continue;
+      if (nhom_cung_mat.has(k) || tap_chung_chot.has(k) || tap_anh_em_chung_chot.has(k)) continue;
       const za = ket_qua[a.id];
       const zb = ket_qua[b.id];
       if (!za || !zb) continue;
@@ -286,6 +342,10 @@ export function giai_tang_z_chong_va_cham(du_an: DuAnCoKhi): KetQuaTangZ {
   for (const ct of cac_ct_dong) {
     const ds_thanh = thanh_gan_vao_chot.get(ct.id) ?? [];
     const kq_ct = ket_qua[ct.id];
+    const cong_dung = cong_chot_theo_ct.get(ct.id);
+    if (cong_dung && cong_dung.size > 0) {
+      kq_ct.cong_chot_dang_dung = Array.from(cong_dung);
+    }
     if (ct.chieu_dai_chot_tay_mm !== undefined) {
       kq_ct.co_thanh_noi_gan_chot = ds_thanh.length > 0;
       kq_ct.z_dinh_chot_mm = kq_ct.z_day_mm + Math.max(4, ct.chieu_dai_chot_tay_mm);

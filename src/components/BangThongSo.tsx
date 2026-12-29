@@ -1,18 +1,25 @@
 import React from 'react';
-import { RotateCcw, RotateCw, Trash2, AlertTriangle, FlipVertical2, X } from 'lucide-react';
+import { RotateCcw, RotateCw, Trash2, AlertTriangle, FlipVertical2, Lock, Unlock, Layers, X } from 'lucide-react';
 import {
   DANH_MUC_VAT_LIEU,
   DANH_SACH_CHI_TIET_CO_CHOT_LECH_TAM,
   DANH_SACH_CHI_TIET_KHONG_QUAY_DAU_VAO,
   type BienDangCam,
   type ChiTietCoKhi,
+  type ChotDangChon,
+  type CongNoi,
+  type DauCongTacTruot,
+  type DayThungCoKhi,
   type DuAnCoKhi,
   type KetQuaDongHoc,
   type KieuDonBay,
+  type MatPhangLamViec,
   type NguonDongCoKhi,
   type RangBuocCoKhi,
+  type TrucChuyenDong,
   type VatLieuCoKhi,
 } from '../cokhi/kieu_du_lieu';
+import { tim_nhom_chot_chung } from '../cokhi/bo_giai_dong_hoc';
 import type { KetQuaTangZ } from '../engine3d/giai_tang_z';
 import type { CapVaChamThucTe } from '../cokhi/bo_kiem_tra_va_cham';
 
@@ -23,12 +30,20 @@ interface Props {
   va_cham_thuc_te?: CapVaChamThucTe[];
   chi_tiet_chon: ChiTietCoKhi | null;
   rang_buoc_chon: RangBuocCoKhi | null;
+  chot_chon?: ChotDangChon | null;
+  on_chon_chot?: (chot: ChotDangChon | null) => void;
+  on_sua_chot?: (ct_id: string, cong_id: string, patch: Partial<CongNoi>) => void;
   on_sua_chi_tiet: (id: string, patch: Partial<ChiTietCoKhi>, thong_so_patch?: Partial<ChiTietCoKhi['thong_so']>) => void;
   on_xoa_chi_tiet: (id: string) => void;
   on_dat_lam_nguon_dong: (chi_tiet_id: string) => void;
   on_sua_nguon_dong: (id: string, patch: Partial<NguonDongCoKhi>) => void;
   on_sua_rang_buoc: (id: string, patch: Partial<RangBuocCoKhi>) => void;
   on_xoa_rang_buoc: (id: string) => void;
+  on_them_day_thung?: () => void;
+  on_sua_day_thung?: (id: string, patch: Partial<DayThungCoKhi>) => void;
+  on_xoa_day_thung?: (id: string) => void;
+  on_khoa_chot?: (chi_tiet_id?: string) => void;
+  on_tach_lop_chot?: (chi_tiet_id: string) => void;
   on_dong?: () => void;
 }
 
@@ -48,6 +63,73 @@ const TEN_BIEN_DANG_CAM: Record<BienDangCam, string> = {
   xoan_oc: 'Ốc sên (rơi bậc)',
 };
 
+// Ô nhập số trực tiếp: gõ tự do không bị nhảy con trỏ, chốt giá trị khi bấm Enter hoặc rời ô (blur)
+interface ONhapSoProps {
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  className?: string;
+  on_commit: (val: number) => void;
+}
+
+const ONhapSo: React.FC<ONhapSoProps> = ({
+  value,
+  min,
+  max,
+  step = 1,
+  unit,
+  className = '',
+  on_commit,
+}) => {
+  const format = (n: number) => (Number.isInteger(step) ? String(Math.round(n)) : Number(n.toFixed(1)).toString());
+  const [nhap, set_nhap] = React.useState(() => format(value));
+  const [dang_sua, set_dang_sua] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!dang_sua) set_nhap(format(value));
+  }, [value, dang_sua]);
+
+  const chot = () => {
+    set_dang_sua(false);
+    const num = Number(nhap.replace(',', '.'));
+    if (Number.isNaN(num)) {
+      set_nhap(format(value));
+      return;
+    }
+    let kq = num;
+    if (min !== undefined) kq = Math.max(min, kq);
+    if (max !== undefined) kq = Math.min(max, kq);
+    set_nhap(format(kq));
+    if (Math.abs(kq - value) > 1e-4) on_commit(kq);
+  };
+
+  return (
+    <div className={`inline-flex items-center gap-0.5 ${className}`}>
+      <input
+        type="number"
+        step={step}
+        value={nhap}
+        onFocus={() => set_dang_sua(true)}
+        onChange={(e) => set_nhap(e.target.value)}
+        onBlur={chot}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            (e.target as HTMLInputElement).blur();
+          } else if (e.key === 'Escape') {
+            set_nhap(format(value));
+            set_dang_sua(false);
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        className="w-14 rounded border border-[#D8DFE6] bg-white px-1 py-0.5 text-right font-mono text-[11px] font-semibold text-[#17202A] tabular-nums focus:border-[#0B63B6] focus:outline-none"
+      />
+      {unit && <span className="text-[10px] text-[#7A8794]">{unit}</span>}
+    </div>
+  );
+};
+
 export const BangThongSo: React.FC<Props> = ({
   du_an,
   dong_hoc,
@@ -55,17 +137,26 @@ export const BangThongSo: React.FC<Props> = ({
   va_cham_thuc_te,
   chi_tiet_chon,
   rang_buoc_chon,
+  chot_chon,
+  on_chon_chot,
+  on_sua_chot,
   on_sua_chi_tiet,
   on_xoa_chi_tiet,
   on_dat_lam_nguon_dong,
   on_sua_nguon_dong,
   on_sua_rang_buoc,
   on_xoa_rang_buoc,
+  on_them_day_thung,
+  on_sua_day_thung,
+  on_xoa_day_thung,
+  on_khoa_chot,
+  on_tach_lop_chot,
   on_dong,
 }) => {
   const nguon_chinh = du_an.nguon_dong[0] ?? null;
   const kq_chon = chi_tiet_chon ? dong_hoc.chi_tiet[chi_tiet_chon.id] : null;
   const [truc_xoay_chon, set_truc_xoay_chon] = React.useState<'z' | 'x' | 'y'>('z');
+  const nhom_chot_chung = React.useMemo(() => tim_nhom_chot_chung(du_an), [du_an]);
   const ten_ct = (ref: string) => {
     const id = ref.split('.')[0];
     return du_an.chi_tiet.find((c) => c.id === id)?.ten ?? id;
@@ -91,24 +182,39 @@ export const BangThongSo: React.FC<Props> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-5">
-        {/* Cảnh báo kẹt / vượt hành trình / va chạm vật rắn thực tế */}
-        {(dong_hoc.canh_bao_chung.length > 0 ||
+        {/* Chẩn đoán kẹt ràng buộc (No-cheat Solver), tự hãm & va chạm vật rắn thực tế */}
+        {(dong_hoc.chan_doan_ket.length > 0 ||
+          dong_hoc.canh_bao_chung.length > 0 ||
           (va_cham_thuc_te?.length ?? 0) > 0 ||
           (ket_qua_z?.so_cap_va_cham_con_lai.length ?? 0) > 0) && (
           <div className="rounded-md border border-[#F0B8B0] bg-[#FCECE9] p-2.5 text-xs text-[#9C2B1C]">
-            <div className="mb-1 flex items-center gap-1.5 font-semibold">
+            <div className="mb-1.5 flex items-center gap-1.5 font-semibold">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              Lưu ý hình học & Va chạm
+              {dong_hoc.bi_ket ? 'Khóa kẹt cơ khí & Chẩn đoán' : 'Lưu ý hình học & Va chạm'}
             </div>
+            {dong_hoc.chan_doan_ket.length > 0 && (
+              <div className="mb-1.5 space-y-1.5">
+                {dong_hoc.chan_doan_ket.slice(0, 4).map((cd, i) => (
+                  <div key={`cd_${i}`} className="rounded border border-[#F0B8B0] bg-white/80 p-1.5 text-[11px] leading-snug">
+                    <div className="font-semibold text-[#9C2B1C]">{cd.tham_so}</div>
+                    <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px] text-[#7A271A]">
+                      <span>Hiện tại: <b className="font-mono">{cd.gia_tri_hien_tai}</b></span>
+                      <span>Hợp lệ: <b className="font-mono">{cd.khoang_hop_le}</b></span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             <ul className="space-y-1 pl-4 list-disc text-[11px] leading-snug">
               {(va_cham_thuc_te ?? []).slice(0, 3).map((vc, i) => (
                 <li key={`vc_${i}`}>
                   {vc.ly_do ? `${vc.ly_do}` : `Va chạm: ${vc.ten_a} ↔ ${vc.ten_b}`}
                 </li>
               ))}
-              {dong_hoc.canh_bao_chung.slice(0, 3).map((msg, i) => (
-                <li key={`dh_${i}`}>{msg}</li>
-              ))}
+              {dong_hoc.chan_doan_ket.length === 0 &&
+                dong_hoc.canh_bao_chung.slice(0, 3).map((msg, i) => (
+                  <li key={`dh_${i}`}>{msg}</li>
+                ))}
               {(va_cham_thuc_te?.length ?? 0) === 0 &&
                 ket_qua_z?.so_cap_va_cham_con_lai.slice(0, 3).map((cap, i) => (
                   <li key={`z_${i}`}>Va chạm lớp Z 3D: {cap}</li>
@@ -156,20 +262,25 @@ export const BangThongSo: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Thanh chỉnh tốc độ RPM */}
+            {/* Thanh chỉnh tốc độ RPM kèm ô nhập số trực tiếp */}
             <div>
               <div className="mb-1 flex items-center justify-between text-xs">
                 <span className="text-[#51606E]">Tốc độ đặt</span>
-                <span className="font-mono font-semibold text-[#17202A] tabular-nums">
-                  {nguon_chinh.toc_do_rpm} RPM
-                </span>
+                <ONhapSo
+                  value={nguon_chinh.toc_do_rpm}
+                  min={1}
+                  max={180}
+                  step={1}
+                  unit="RPM"
+                  on_commit={(v) => on_sua_nguon_dong(nguon_chinh.id, { toc_do_rpm: v })}
+                />
               </div>
               <input
                 type="range"
                 min={2}
                 max={90}
                 step={1}
-                value={nguon_chinh.toc_do_rpm}
+                value={Math.min(90, nguon_chinh.toc_do_rpm)}
                 onChange={(e) =>
                   on_sua_nguon_dong(nguon_chinh.id, { toc_do_rpm: Number(e.target.value) })
                 }
@@ -229,6 +340,94 @@ export const BangThongSo: React.FC<Props> = ({
             )}
           </section>
         )}
+
+        {/* Thẻ chỉnh sửa Chốt độc lập đang chọn trên 2D hoặc 3D */}
+        {chot_chon && (() => {
+          const ct_c = du_an.chi_tiet.find((c) => c.id === chot_chon.chi_tiet_id);
+          const cong = ct_c?.cong_noi.find((p) => p.id === chot_chon.cong_id);
+          if (!ct_c || !cong) return null;
+          const pt_tg = dong_hoc.chi_tiet[ct_c.id]?.cong_the_gioi[cong.id];
+          return (
+            <section className="space-y-2 rounded-md border border-[#0284C7] bg-[#F0F9FF] p-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 truncate">
+                  <span className="font-semibold text-[#0369A1]">Chốt: </span>
+                  <span className="font-mono font-semibold text-[#0C4A6E]">{cong.id}</span>
+                  <span className="ml-1 text-[10px] text-[#0284C7]">({ct_c.ten})</span>
+                </div>
+                {on_chon_chot && (
+                  <button
+                    type="button"
+                    onClick={() => on_chon_chot(null)}
+                    className="rounded px-1 text-[#0369A1] hover:bg-[#E0F2FE]"
+                    title="Bỏ chọn chốt"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center justify-between text-[10px] text-[#0369A1]">
+                <span>{cong.ten}</span>
+                {pt_tg && (
+                  <span className="font-mono tabular-nums">
+                    ({pt_tg.x.toFixed(1)}, {pt_tg.y.toFixed(1)})
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="block">
+                  <span className="text-[10px] text-[#51606E]">rx cục bộ (mm)</span>
+                  <ONhapSo
+                    value={Number(cong.rx.toFixed(1))}
+                    step={0.5}
+                    className="mt-0.5 flex w-full [&>input]:w-full [&>input]:py-1 [&>input]:text-left"
+                    on_commit={(v) => on_sua_chot?.(ct_c.id, cong.id, { rx: v, doc_lap: true })}
+                  />
+                </div>
+                <div className="block">
+                  <span className="text-[10px] text-[#51606E]">ry cục bộ (mm)</span>
+                  <ONhapSo
+                    value={Number(cong.ry.toFixed(1))}
+                    step={0.5}
+                    className="mt-0.5 flex w-full [&>input]:w-full [&>input]:py-1 [&>input]:text-left"
+                    on_commit={(v) => on_sua_chot?.(ct_c.id, cong.id, { ry: v, doc_lap: true })}
+                  />
+                </div>
+                <div className="block">
+                  <span className="text-[10px] text-[#51606E]">Bán kính chốt</span>
+                  <ONhapSo
+                    value={cong.ban_kinh_chot ?? 4}
+                    min={1}
+                    max={20}
+                    step={0.5}
+                    className="mt-0.5 flex w-full [&>input]:w-full [&>input]:py-1 [&>input]:text-left"
+                    on_commit={(v) => on_sua_chot?.(ct_c.id, cong.id, { ban_kinh_chot: v })}
+                  />
+                </div>
+                <div className="block">
+                  <span className="text-[10px] text-[#51606E]">Góc chốt (°)</span>
+                  <ONhapSo
+                    value={cong.goc_chot_do ?? 0}
+                    min={-180}
+                    max={180}
+                    step={5}
+                    className="mt-0.5 flex w-full [&>input]:w-full [&>input]:py-1 [&>input]:text-left"
+                    on_commit={(v) => on_sua_chot?.(ct_c.id, cong.id, { goc_chot_do: v })}
+                  />
+                </div>
+              </div>
+              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[#0C4A6E]">
+                <input
+                  type="checkbox"
+                  checked={cong.doc_lap === true}
+                  onChange={(e) => on_sua_chot?.(ct_c.id, cong.id, { doc_lap: e.target.checked })}
+                  className="h-3.5 w-3.5 accent-[#0284C7]"
+                />
+                <span>Chốt độc lập (giữ nguyên khi đổi L)</span>
+              </label>
+            </section>
+          );
+        })()}
 
         {/* Chỉnh sửa chi tiết đang chọn */}
         {chi_tiet_chon ? (
@@ -342,56 +541,76 @@ export const BangThongSo: React.FC<Props> = ({
                   <div className="text-[11px] font-semibold text-[#17202A]">Vị trí & Chỉnh tay 3D</div>
 
                   <div className="grid grid-cols-3 gap-1.5">
-                    <label className="block">
+                    <div className="block">
                       <span className="text-[10px] text-[#51606E]">X (mm)</span>
-                      <input
-                        type="number"
-                        step={1}
+                      <ONhapSo
                         value={Number(chi_tiet_chon.vi_tri.x.toFixed(1))}
-                        onChange={(e) => {
-                          const x = Number(e.target.value);
-                          if (!Number.isNaN(x)) {
-                            on_sua_chi_tiet(chi_tiet_chon.id, {
-                              vi_tri: { x, y: chi_tiet_chon.vi_tri.y },
-                            });
-                          }
-                        }}
-                        className="mt-0.5 w-full rounded border border-[#D8DFE6] bg-white px-1.5 py-1 font-mono text-[11px] tabular-nums focus:border-[#0B63B6] focus:outline-none"
+                        step={0.5}
+                        className="mt-0.5 flex w-full [&>input]:w-full [&>input]:py-1 [&>input]:text-left"
+                        on_commit={(x) =>
+                          on_sua_chi_tiet(chi_tiet_chon.id, {
+                            vi_tri: { x, y: chi_tiet_chon.vi_tri.y },
+                          })
+                        }
                       />
-                    </label>
-                    <label className="block">
+                    </div>
+                    <div className="block">
                       <span className="text-[10px] text-[#51606E]">Y (mm)</span>
-                      <input
-                        type="number"
-                        step={1}
+                      <ONhapSo
                         value={Number(chi_tiet_chon.vi_tri.y.toFixed(1))}
-                        onChange={(e) => {
-                          const y = Number(e.target.value);
-                          if (!Number.isNaN(y)) {
-                            on_sua_chi_tiet(chi_tiet_chon.id, {
-                              vi_tri: { x: chi_tiet_chon.vi_tri.x, y },
-                            });
-                          }
-                        }}
-                        className="mt-0.5 w-full rounded border border-[#D8DFE6] bg-white px-1.5 py-1 font-mono text-[11px] tabular-nums focus:border-[#0B63B6] focus:outline-none"
+                        step={0.5}
+                        className="mt-0.5 flex w-full [&>input]:w-full [&>input]:py-1 [&>input]:text-left"
+                        on_commit={(y) =>
+                          on_sua_chi_tiet(chi_tiet_chon.id, {
+                            vi_tri: { x: chi_tiet_chon.vi_tri.x, y },
+                          })
+                        }
                       />
-                    </label>
-                    <label className="block">
-                      <span className="text-[10px] text-[#51606E]">Pha (°)</span>
-                      <input
-                        type="number"
-                        step={5}
+                    </div>
+                    <div className="block">
+                      <span className="text-[10px] text-[#51606E]">Z (mm)</span>
+                      <ONhapSo
+                        value={Number((chi_tiet_chon.vi_tri_z_mm ?? chi_tiet_chon.lop_z * 16 + 8).toFixed(1))}
+                        step={1}
+                        className="mt-0.5 flex w-full [&>input]:w-full [&>input]:py-1 [&>input]:text-left"
+                        on_commit={(z) =>
+                          on_sua_chi_tiet(chi_tiet_chon.id, {
+                            vi_tri_z_mm: z,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="block">
+                      <span className="text-[10px] text-[#51606E]">Pha 2D (°)</span>
+                      <ONhapSo
                         value={goc_do}
-                        onChange={(e) => {
-                          const deg = Number(e.target.value);
-                          if (!Number.isNaN(deg)) {
-                            on_sua_chi_tiet(chi_tiet_chon.id, {
-                              goc_pha_rad: (deg * Math.PI) / 180,
-                            });
-                          }
-                        }}
-                        className="mt-0.5 w-full rounded border border-[#D8DFE6] bg-white px-1.5 py-1 font-mono text-[11px] tabular-nums focus:border-[#0B63B6] focus:outline-none"
+                        step={1}
+                        className="mt-0.5 flex w-full [&>input]:w-full [&>input]:py-1 [&>input]:text-left"
+                        on_commit={(deg) =>
+                          on_sua_chi_tiet(chi_tiet_chon.id, {
+                            goc_pha_rad: (deg * Math.PI) / 180,
+                          })
+                        }
                       />
+                    </div>
+                    <label className="block">
+                      <span className="text-[10px] text-[#51606E]">Mặt phẳng lắp</span>
+                      <select
+                        value={chi_tiet_chon.mat_phang_lap ?? 'XY'}
+                        onChange={(e) =>
+                          on_sua_chi_tiet(chi_tiet_chon.id, {
+                            mat_phang_lap: e.target.value as MatPhangLamViec,
+                          })
+                        }
+                        className="mt-0.5 w-full rounded border border-[#D8DFE6] bg-white px-1.5 py-1 text-[11px] font-medium focus:border-[#0B63B6] focus:outline-none"
+                      >
+                        <option value="XY">Mặt XY (ngang)</option>
+                        <option value="XZ">Mặt XZ (đứng trước)</option>
+                        <option value="YZ">Mặt YZ (đứng bên)</option>
+                      </select>
                     </label>
                   </div>
 
@@ -399,7 +618,7 @@ export const BangThongSo: React.FC<Props> = ({
                   {chi_tiet_chon.loai !== 'truc_tron' && (() => {
                     const gx = Math.round(chi_tiet_chon.xoay_truc_x_do ?? 0);
                     const gy = Math.round(chi_tiet_chon.xoay_truc_y_do ?? (chi_tiet_chon.lat_mat_3d ? 180 : 0));
-                    const gz = Math.round((chi_tiet_chon.goc_pha_rad * 180) / Math.PI);
+                    const gz = Math.round(chi_tiet_chon.xoay_truc_z_do ?? (chi_tiet_chon.goc_pha_rad * 180) / Math.PI);
                     const gia_tri_hien_tai =
                       truc_xoay_chon === 'x' ? gx : truc_xoay_chon === 'y' ? gy : gz;
                     const dat_goc_truc = (deg: number) => {
@@ -413,6 +632,7 @@ export const BangThongSo: React.FC<Props> = ({
                         });
                       } else {
                         on_sua_chi_tiet(chi_tiet_chon.id, {
+                          xoay_truc_z_do: chuan_hoa,
                           goc_pha_rad: (deg * Math.PI) / 180,
                         });
                       }
@@ -703,18 +923,22 @@ export const BangThongSo: React.FC<Props> = ({
             {(chi_tiet_chon.loai === 'banh_rang_tru' || chi_tiet_chon.loai === 'banh_rang_trong') && (
               <div className="space-y-2.5">
                 <div>
-                  <div className="mb-1 flex justify-between text-xs">
+                  <div className="mb-1 flex items-center justify-between text-xs">
                     <span className="text-[#51606E]">Số răng (Z)</span>
-                    <span className="font-mono font-semibold tabular-nums">
-                      {chi_tiet_chon.thong_so.so_rang ?? (chi_tiet_chon.loai === 'banh_rang_trong' ? 32 : 18)}
-                    </span>
+                    <ONhapSo
+                      value={chi_tiet_chon.thong_so.so_rang ?? (chi_tiet_chon.loai === 'banh_rang_trong' ? 32 : 18)}
+                      min={chi_tiet_chon.loai === 'banh_rang_trong' ? 18 : 6}
+                      max={80}
+                      step={1}
+                      on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { so_rang: Math.round(v) })}
+                    />
                   </div>
                   <input
                     type="range"
                     min={chi_tiet_chon.loai === 'banh_rang_trong' ? 18 : 8}
                     max={chi_tiet_chon.loai === 'banh_rang_trong' ? 60 : 48}
                     step={1}
-                    value={chi_tiet_chon.thong_so.so_rang ?? (chi_tiet_chon.loai === 'banh_rang_trong' ? 32 : 18)}
+                    value={Math.min(chi_tiet_chon.loai === 'banh_rang_trong' ? 60 : 48, chi_tiet_chon.thong_so.so_rang ?? (chi_tiet_chon.loai === 'banh_rang_trong' ? 32 : 18))}
                     onChange={(e) =>
                       on_sua_chi_tiet(chi_tiet_chon.id, {}, { so_rang: Number(e.target.value) })
                     }
@@ -722,18 +946,23 @@ export const BangThongSo: React.FC<Props> = ({
                   />
                 </div>
                 <div>
-                  <div className="mb-1 flex justify-between text-xs">
+                  <div className="mb-1 flex items-center justify-between text-xs">
                     <span className="text-[#51606E]">Mô-đun (m)</span>
-                    <span className="font-mono font-semibold tabular-nums">
-                      {chi_tiet_chon.thong_so.mo_dun ?? 4} mm
-                    </span>
+                    <ONhapSo
+                      value={chi_tiet_chon.thong_so.mo_dun ?? 4}
+                      min={1}
+                      max={10}
+                      step={0.5}
+                      unit="mm"
+                      on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { mo_dun: v })}
+                    />
                   </div>
                   <input
                     type="range"
                     min={2}
                     max={7}
                     step={0.5}
-                    value={chi_tiet_chon.thong_so.mo_dun ?? 4}
+                    value={Math.min(7, Math.max(2, chi_tiet_chon.thong_so.mo_dun ?? 4))}
                     onChange={(e) =>
                       on_sua_chi_tiet(chi_tiet_chon.id, {}, { mo_dun: Number(e.target.value) })
                     }
@@ -812,18 +1041,23 @@ export const BangThongSo: React.FC<Props> = ({
             {(chi_tiet_chon.loai === 'puly_tron' || chi_tiet_chon.loai === 'puly_con_bac') && (
               <div className="space-y-2.5">
                 <div>
-                  <div className="mb-1 flex justify-between text-xs">
+                  <div className="mb-1 flex items-center justify-between text-xs">
                     <span className="text-[#51606E]">Đường kính ngoài</span>
-                    <span className="font-mono font-semibold tabular-nums">
-                      {chi_tiet_chon.thong_so.duong_kinh_puly ?? 74} mm
-                    </span>
+                    <ONhapSo
+                      value={chi_tiet_chon.thong_so.duong_kinh_puly ?? 74}
+                      min={20}
+                      max={220}
+                      step={1}
+                      unit="mm"
+                      on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { duong_kinh_puly: v })}
+                    />
                   </div>
                   <input
                     type="range"
                     min={32}
                     max={130}
                     step={2}
-                    value={chi_tiet_chon.thong_so.duong_kinh_puly ?? 74}
+                    value={Math.min(130, Math.max(32, chi_tiet_chon.thong_so.duong_kinh_puly ?? 74))}
                     onChange={(e) =>
                       on_sua_chi_tiet(chi_tiet_chon.id, {}, { duong_kinh_puly: Number(e.target.value) })
                     }
@@ -967,43 +1201,234 @@ export const BangThongSo: React.FC<Props> = ({
 
             {/* Tham số riêng cho Tay quay / Thanh nối */}
             {(chi_tiet_chon.loai === 'tay_quay' || chi_tiet_chon.loai === 'thanh_noi') && (
-              <div>
-                <div className="mb-1 flex justify-between text-xs">
+              <div className="space-y-1.5">
+                <div className="mb-1 flex items-center justify-between text-xs">
                   <span className="text-[#51606E]">Chiều dài tâm (L)</span>
-                  <span className="font-mono font-semibold tabular-nums">
-                    {chi_tiet_chon.thong_so.chieu_dai ?? 100} mm
-                  </span>
+                  <ONhapSo
+                    value={chi_tiet_chon.thong_so.chieu_dai ?? 100}
+                    min={20}
+                    max={360}
+                    step={1}
+                    unit="mm"
+                    on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { chieu_dai: v })}
+                  />
                 </div>
                 <input
                   type="range"
                   min={25}
                   max={220}
                   step={1}
-                  value={chi_tiet_chon.thong_so.chieu_dai ?? 100}
+                  value={Math.min(220, Math.max(25, chi_tiet_chon.thong_so.chieu_dai ?? 100))}
                   onChange={(e) =>
                     on_sua_chi_tiet(chi_tiet_chon.id, {}, { chieu_dai: Number(e.target.value) })
                   }
                   className="w-full"
                 />
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[#51606E]">
+                  <input
+                    type="checkbox"
+                    checked={chi_tiet_chon.tu_cap_nhat_chot_theo_l === true}
+                    onChange={(e) =>
+                      on_sua_chi_tiet(chi_tiet_chon.id, { tu_cap_nhat_chot_theo_l: e.target.checked })
+                    }
+                    className="h-3.5 w-3.5 accent-[#0B63B6]"
+                  />
+                  <span>Cập nhật chốt theo L (tắt để giữ chốt độc lập)</span>
+                </label>
               </div>
             )}
 
-            {/* Tham số riêng cho Con trượt */}
+            {/* Tham số riêng cho Ròng rọc cáp */}
+            {chi_tiet_chon.loai === 'rong_roc_cap' && (
+              <div className="space-y-2 rounded-md border border-[#E6ECF2] bg-[#F7F9FB] p-2.5">
+                <div className="text-[11px] font-semibold text-[#17202A]">Ròng rọc cáp</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([
+                    ['co_dinh', 'Cố định'],
+                    ['di_dong', 'Di động (Pa-lăng)'],
+                  ] as const).map(([kieu, nhan]) => (
+                    <button
+                      key={kieu}
+                      type="button"
+                      onClick={() =>
+                        on_sua_chi_tiet(chi_tiet_chon.id, {}, { kieu_rong_roc: kieu })
+                      }
+                      className={`rounded border px-2 py-1 text-[11px] font-medium ${
+                        (chi_tiet_chon.thong_so.kieu_rong_roc ?? 'co_dinh') === kieu
+                          ? 'border-[#0B63B6] bg-[#E8F2FC] text-[#0B63B6]'
+                          : 'border-[#D8DFE6] bg-white text-[#51606E]'
+                      }`}
+                    >
+                      {nhan}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#51606E]">Đường kính rãnh</span>
+                  <ONhapSo
+                    value={chi_tiet_chon.thong_so.duong_kinh_puly ?? 56}
+                    min={24}
+                    max={120}
+                    step={2}
+                    unit="mm"
+                    on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { duong_kinh_puly: v })}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Tham số riêng cho Vật nặng treo */}
+            {chi_tiet_chon.loai === 'vat_nang' && (
+              <div className="space-y-2 rounded-md border border-[#E6ECF2] bg-[#F7F9FB] p-2.5">
+                <div className="text-[11px] font-semibold text-[#17202A]">Vật nặng treo</div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#51606E]">Khối lượng</span>
+                  <ONhapSo
+                    value={chi_tiet_chon.thong_so.khoi_luong_kg ?? 10}
+                    min={0.5}
+                    max={500}
+                    step={0.5}
+                    unit="kg"
+                    on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { khoi_luong_kg: v })}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <span className="text-[10px] text-[#51606E]">Rộng (mm)</span>
+                    <ONhapSo
+                      value={chi_tiet_chon.thong_so.rong_vat_mm ?? 34}
+                      min={18}
+                      max={80}
+                      step={2}
+                      className="mt-0.5 flex w-full [&>input]:w-full [&>input]:py-1 [&>input]:text-left"
+                      on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { rong_vat_mm: v })}
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-[#51606E]">Cao (mm)</span>
+                    <ONhapSo
+                      value={chi_tiet_chon.thong_so.cao_vat_mm ?? 36}
+                      min={18}
+                      max={90}
+                      step={2}
+                      className="mt-0.5 flex w-full [&>input]:w-full [&>input]:py-1 [&>input]:text-left"
+                      on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { cao_vat_mm: v })}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Tham số riêng cho Trục vít – Bánh vít & Vít me (kèm kiểm tra tự hãm thực tế) */}
+            {(chi_tiet_chon.loai === 'truc_vit_banh_vit' || chi_tiet_chon.loai === 'vit_me_dai_oc') && (() => {
+              const buoc_ren = chi_tiet_chon.thong_so.buoc_ren_mm ?? 10;
+              const so_dau_moi = chi_tiet_chon.thong_so.so_dau_moi ?? 1;
+              const d_vit =
+                chi_tiet_chon.loai === 'truc_vit_banh_vit'
+                  ? Math.max(16, (chi_tiet_chon.thong_so.mo_dun ?? 3.5) * 9.7)
+                  : Math.max(10, chi_tiet_chon.thong_so.duong_kinh ?? 16);
+              const gamma_do = (Math.atan((so_dau_moi * buoc_ren) / (Math.PI * d_vit)) * 180) / Math.PI;
+              const tu_ham = gamma_do <= 6.0;
+              return (
+                <div className="space-y-2 rounded-md border border-[#E6ECF2] bg-[#F7F9FB] p-2.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-[#17202A]">Thông số ren</span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                        tu_ham ? 'bg-[#FEF3C7] text-[#92400E]' : 'bg-[#EBF7F2] text-[#1D7A56]'
+                      }`}
+                    >
+                      γ={gamma_do.toFixed(1)}° · {tu_ham ? 'Tự hãm' : 'Không tự hãm'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#51606E]">Bước ren</span>
+                    <ONhapSo
+                      value={buoc_ren}
+                      min={2}
+                      max={40}
+                      step={0.5}
+                      unit="mm"
+                      on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { buoc_ren_mm: v })}
+                    />
+                  </div>
+                  {chi_tiet_chon.loai === 'truc_vit_banh_vit' && (
+                    <>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-[#51606E]">Số đầu mối</span>
+                        <ONhapSo
+                          value={so_dau_moi}
+                          min={1}
+                          max={6}
+                          step={1}
+                          on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { so_dau_moi: Math.round(v) })}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-[#51606E]">Số răng bánh vít</span>
+                        <ONhapSo
+                          value={chi_tiet_chon.thong_so.so_rang ?? 20}
+                          min={10}
+                          max={60}
+                          step={1}
+                          on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { so_rang: Math.round(v) })}
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Tham số riêng cho Con trượt & Đầu công tác */}
             {chi_tiet_chon.loai === 'con_truot' && (
               <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#51606E]">Hướng trượt trục</span>
+                  <div className="flex rounded border border-[#D8DFE6] bg-[#F7F9FB] p-0.5 text-[10px]">
+                    {(['X', 'Y', 'Z'] as TrucChuyenDong[]).map((truc) => (
+                      <button
+                        key={truc}
+                        type="button"
+                        onClick={() =>
+                          on_sua_chi_tiet(
+                            chi_tiet_chon.id,
+                            {},
+                            {
+                              huong_truot_truc: truc,
+                              ...(truc === 'X' ? { goc_ranh_do: 0 } : truc === 'Y' ? { goc_ranh_do: 90 } : {}),
+                            },
+                          )
+                        }
+                        className={`rounded px-2 py-0.5 font-semibold ${
+                          (chi_tiet_chon.thong_so.huong_truot_truc ?? 'X') === truc
+                            ? 'bg-[#0B63B6] text-white'
+                            : 'text-[#51606E] hover:text-[#17202A]'
+                        }`}
+                      >
+                        {truc}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div>
-                  <div className="mb-1 flex justify-between text-xs">
+                  <div className="mb-1 flex items-center justify-between text-xs">
                     <span className="text-[#51606E]">Góc nghiêng rãnh</span>
-                    <span className="font-mono font-semibold tabular-nums">
-                      {chi_tiet_chon.thong_so.goc_ranh_do ?? 0}°
-                    </span>
+                    <ONhapSo
+                      value={chi_tiet_chon.thong_so.goc_ranh_do ?? 0}
+                      min={-180}
+                      max={180}
+                      step={1}
+                      unit="°"
+                      on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { goc_ranh_do: v })}
+                    />
                   </div>
                   <input
                     type="range"
                     min={-90}
                     max={90}
                     step={5}
-                    value={chi_tiet_chon.thong_so.goc_ranh_do ?? 0}
+                    value={Math.min(90, Math.max(-90, chi_tiet_chon.thong_so.goc_ranh_do ?? 0))}
                     onChange={(e) =>
                       on_sua_chi_tiet(chi_tiet_chon.id, {}, { goc_ranh_do: Number(e.target.value) })
                     }
@@ -1011,23 +1436,92 @@ export const BangThongSo: React.FC<Props> = ({
                   />
                 </div>
                 <div>
-                  <div className="mb-1 flex justify-between text-xs">
+                  <div className="mb-1 flex items-center justify-between text-xs">
                     <span className="text-[#51606E]">Chiều dài rãnh</span>
-                    <span className="font-mono font-semibold tabular-nums">
-                      {chi_tiet_chon.thong_so.chieu_dai_ranh ?? 180} mm
-                    </span>
+                    <ONhapSo
+                      value={chi_tiet_chon.thong_so.chieu_dai_ranh ?? 180}
+                      min={40}
+                      max={400}
+                      step={5}
+                      unit="mm"
+                      on_commit={(v) => on_sua_chi_tiet(chi_tiet_chon.id, {}, { chieu_dai_ranh: v })}
+                    />
                   </div>
                   <input
                     type="range"
                     min={80}
                     max={260}
                     step={5}
-                    value={chi_tiet_chon.thong_so.chieu_dai_ranh ?? 180}
+                    value={Math.min(260, Math.max(80, chi_tiet_chon.thong_so.chieu_dai_ranh ?? 180))}
                     onChange={(e) =>
                       on_sua_chi_tiet(chi_tiet_chon.id, {}, { chieu_dai_ranh: Number(e.target.value) })
                     }
                     className="w-full"
                   />
+                </div>
+
+                {/* Đầu công tác (phụ kiện gắn vào đầu trượt) */}
+                <div className="space-y-2 rounded-md border border-[#E6ECF2] bg-[#F7F9FB] p-2.5">
+                  <div className="text-[11px] font-semibold text-[#17202A]">Đầu công tác (Phụ kiện)</div>
+                  <select
+                    value={chi_tiet_chon.thong_so.dau_cong_tac ?? 'khong'}
+                    onChange={(e) =>
+                      on_sua_chi_tiet(chi_tiet_chon.id, {}, { dau_cong_tac: e.target.value as DauCongTacTruot })
+                    }
+                    className="w-full rounded border border-[#D8DFE6] bg-white px-2 py-1.5 text-xs focus:border-[#0B63B6] focus:outline-none"
+                  >
+                    <option value="khong">Mặc định (không gắn)</option>
+                    <option value="luoi_cua">Lưỡi cưa thẳng (cưa kiếm / lọng)</option>
+                    <option value="dau_bua">Đầu búa / chày dập</option>
+                    <option value="kim_khau">Kim khâu / mũi khoan</option>
+                    <option value="thanh_day">Thanh đẩy / piston</option>
+                  </select>
+                  {(chi_tiet_chon.thong_so.dau_cong_tac ?? 'khong') !== 'khong' && (
+                    <>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            [-1, 'Hướng trái'],
+                            [1, 'Hướng phải'],
+                          ] as const
+                        ).map(([huong, nhan]) => (
+                          <button
+                            key={huong}
+                            type="button"
+                            onClick={() =>
+                              on_sua_chi_tiet(chi_tiet_chon.id, {}, { huong_dau_cong_tac: huong })
+                            }
+                            className={`rounded border px-2 py-1 text-[11px] font-medium ${
+                              (chi_tiet_chon.thong_so.huong_dau_cong_tac ?? 1) === huong
+                                ? 'border-[#0B63B6] bg-[#E8F2FC] text-[#0B63B6]'
+                                : 'border-[#D8DFE6] bg-white text-[#51606E]'
+                            }`}
+                          >
+                            {nhan}
+                          </button>
+                        ))}
+                      </div>
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px]">
+                          <span className="text-[#51606E]">Chiều dài phụ kiện</span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            {chi_tiet_chon.thong_so.chieu_dai_dau_cong_tac ?? 64} mm
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={34}
+                          max={120}
+                          step={2}
+                          value={chi_tiet_chon.thong_so.chieu_dai_dau_cong_tac ?? 64}
+                          onChange={(e) =>
+                            on_sua_chi_tiet(chi_tiet_chon.id, {}, { chieu_dai_dau_cong_tac: Number(e.target.value) })
+                          }
+                          className="w-full"
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -1350,6 +1844,69 @@ export const BangThongSo: React.FC<Props> = ({
               </div>
             )}
 
+            {/* Khóa khớp chung chốt & Tách lớp Z cho các thanh dùng chung 1 chốt */}
+            {(on_khoa_chot || on_tach_lop_chot) &&
+              chi_tiet_chon.loai !== 'truc_tron' &&
+              (() => {
+                const cac_nhom = Array.from(nhom_chot_chung.values()).filter(
+                  (n) =>
+                    n.chi_tiet_id === chi_tiet_chon.id ||
+                    n.chi_tiet_lien_ket.includes(chi_tiet_chon.id),
+                );
+                const co_nhieu_thanh = cac_nhom.some((n) => n.chi_tiet_lien_ket.length >= 2);
+                const da_khoa_chot = cac_nhom.some((n) => n.da_khoa);
+                return (
+                  <div className="space-y-1.5 rounded-md border border-[#E6ECF2] bg-[#F7F9FB] p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#17202A]">Khóa khớp chung chốt</span>
+                      {da_khoa_chot && (
+                        <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-semibold text-[#92400E]">
+                          Đã khóa
+                        </span>
+                      )}
+                    </div>
+                    {cac_nhom.length > 0 && (
+                      <div className="text-[10px] leading-snug text-[#51606E]">
+                        {cac_nhom.map((n) => (
+                          <div key={n.ref}>
+                            Chốt <span className="font-mono font-medium">{n.cong_id}</span> trên{' '}
+                            <span className="font-medium text-[#17202A]">{ten_ct(n.ref)}</span>:{' '}
+                            {n.chi_tiet_lien_ket.length} thanh nối
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex gap-1.5">
+                      {on_khoa_chot && (
+                        <button
+                          type="button"
+                          onClick={() => on_khoa_chot(chi_tiet_chon.id)}
+                          className={`flex flex-1 items-center justify-center gap-1 rounded border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                            da_khoa_chot
+                              ? 'border-[#D97706] bg-[#FEF3C7] text-[#92400E]'
+                              : 'border-[#0B63B6] bg-[#E8F2FC] text-[#0B63B6] hover:bg-[#DCEAF9]'
+                          }`}
+                        >
+                          <Lock className="h-3 w-3" />
+                          {da_khoa_chot ? 'Gộp & khóa lại' : 'Khóa chốt'}
+                        </button>
+                      )}
+                      {on_tach_lop_chot && co_nhieu_thanh && (
+                        <button
+                          type="button"
+                          onClick={() => on_tach_lop_chot(chi_tiet_chon.id)}
+                          className="flex items-center justify-center gap-1 rounded border border-[#D8DFE6] bg-white px-2 py-1.5 text-[11px] font-medium text-[#17202A] hover:border-[#0B63B6] hover:text-[#0B63B6]"
+                          title="Tự động xếp các thanh chung chốt sang các lớp Z riêng biệt để không đè mặt trong 3D"
+                        >
+                          <Layers className="h-3 w-3" />
+                          Tách Z
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
             {/* Gắn làm đầu vào quay chính */}
             {!DANH_SACH_CHI_TIET_KHONG_QUAY_DAU_VAO.has(chi_tiet_chon.loai) && (
               <button
@@ -1379,6 +1936,27 @@ export const BangThongSo: React.FC<Props> = ({
             <p className="text-[11px] text-[#51606E]">
               {ten_ct(rang_buoc_chon.a)} ↔ {ten_ct(rang_buoc_chon.b)}
             </p>
+            {/* Trạng thái khóa truyền động rõ ràng: Mở / Đã khóa / Khóa chung chốt */}
+            <button
+              type="button"
+              onClick={() =>
+                on_sua_rang_buoc(rang_buoc_chon.id, { da_khoa: rang_buoc_chon.da_khoa === false })
+              }
+              className={`flex w-full items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                rang_buoc_chon.da_khoa === false
+                  ? 'border-[#D8DFE6] bg-[#F7F9FB] text-[#51606E] hover:border-[#0B63B6] hover:text-[#0B63B6]'
+                  : 'border-[#1D7A56] bg-[#EBF7F2] text-[#1D7A56]'
+              }`}
+            >
+              {rang_buoc_chon.da_khoa === false ? (
+                <Unlock className="h-3.5 w-3.5" />
+              ) : (
+                <Lock className="h-3.5 w-3.5" />
+              )}
+              {rang_buoc_chon.da_khoa === false
+                ? 'Đang Mở (không truyền động) — bấm để khóa'
+                : 'Đã khóa truyền động (bấm để mở)'}
+            </button>
             {rang_buoc_chon.loai === 'day_dai' && (
               <div className="grid grid-cols-2 gap-1.5">
                 {(['thang', 'cheo'] as const).map((k) => (
@@ -1415,6 +1993,25 @@ export const BangThongSo: React.FC<Props> = ({
                 ))}
               </div>
             )}
+            {rang_buoc_chon.loai === 'khop_chot' && (
+              <button
+                type="button"
+                onClick={() =>
+                  on_sua_rang_buoc(rang_buoc_chon.id, {
+                    khoa_chot: !rang_buoc_chon.khoa_chot,
+                    da_khoa: true,
+                  })
+                }
+                className={`flex w-full items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
+                  rang_buoc_chon.khoa_chot
+                    ? 'border-[#D97706] bg-[#FEF3C7] text-[#92400E]'
+                    : 'border-[#D8DFE6] bg-white text-[#51606E] hover:border-[#0B63B6] hover:text-[#0B63B6]'
+                }`}
+              >
+                {rang_buoc_chon.khoa_chot ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                {rang_buoc_chon.khoa_chot ? 'Đã khóa chốt chung (bấm để bỏ gộp)' : 'Gộp & khóa chốt chung'}
+              </button>
+            )}
           </section>
         ) : (
           <section className="rounded-md bg-[#F7F9FB] p-3 text-xs leading-relaxed text-[#51606E]">
@@ -1423,7 +2020,7 @@ export const BangThongSo: React.FC<Props> = ({
           </section>
         )}
 
-        {/* Danh sách các mối nối hiện có */}
+        {/* Danh sách các mối nối hiện có kèm trạng thái Khóa rõ ràng */}
         <section>
           <div className="mb-2 flex items-center justify-between">
             <h3 className="text-xs font-semibold text-[#17202A]">
@@ -1435,30 +2032,217 @@ export const BangThongSo: React.FC<Props> = ({
               Chưa có mối nối nào. Hãy dùng các nút công cụ phía trên bản vẽ 2D để nối thanh, đi dây đai hoặc ăn khớp răng.
             </p>
           ) : (
-            <ul className="space-y-1">
+            <ul className="space-y-1.5">
               {du_an.rang_buoc.map((rb) => {
                 const loi = dong_hoc.rang_buoc_loi[rb.id];
+                const da_khoa = rb.da_khoa !== false;
+                const nhom_chung =
+                  nhom_chot_chung.get(rb.a) ?? nhom_chot_chung.get(rb.b) ?? null;
+                const la_chung_chot =
+                  da_khoa &&
+                  rb.loai === 'khop_chot' &&
+                  Boolean(rb.khoa_chot || (nhom_chung && nhom_chung.chi_tiet_lien_ket.length >= 2));
+                const so_thanh_chung = nhom_chung?.chi_tiet_lien_ket.length ?? 0;
+
                 return (
                   <li
                     key={rb.id}
-                    className={`flex items-center justify-between gap-2 rounded border px-2 py-1.5 text-[11px] ${
+                    className={`rounded border px-2 py-1.5 text-[11px] ${
                       loi
                         ? 'border-[#F0B8B0] bg-[#FCECE9] text-[#9C2B1C]'
+                        : !da_khoa
+                        ? 'border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[#64748B]'
                         : 'border-[#E6ECF2] bg-white text-[#51606E]'
                     }`}
                   >
-                    <div className="min-w-0 truncate">
-                      <span className="font-semibold text-[#17202A]">{TEN_LOAI_RB[rb.loai]}:</span>{' '}
-                      {ten_ct(rb.a)} ↔ {ten_ct(rb.b)}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate">
+                        <span className="font-semibold text-[#17202A]">{TEN_LOAI_RB[rb.loai]}:</span>{' '}
+                        {ten_ct(rb.a)} ↔ {ten_ct(rb.b)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => on_xoa_rang_buoc(rb.id)}
+                        className="shrink-0 text-[#7A8794] hover:text-[#C43B29]"
+                        title="Gỡ mối nối"
+                      >
+                        ×
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => on_xoa_rang_buoc(rb.id)}
-                      className="shrink-0 text-[#7A8794] hover:text-[#C43B29]"
-                      title="Gỡ mối nối"
+                    <div className="mt-1 flex items-center justify-between gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => on_sua_rang_buoc(rb.id, { da_khoa: !da_khoa })}
+                        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                          !da_khoa
+                            ? 'bg-[#E2E8F0] text-[#475569] hover:bg-[#CBD5E1]'
+                            : la_chung_chot
+                            ? 'bg-[#FEF3C7] text-[#92400E]'
+                            : 'bg-[#EBF7F2] text-[#1D7A56]'
+                        }`}
+                        title="Bấm để chuyển trạng thái Mở / Đã khóa truyền động"
+                      >
+                        {da_khoa ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+                        {!da_khoa
+                          ? 'Mở'
+                          : la_chung_chot
+                          ? `Khóa chung chốt${so_thanh_chung >= 2 ? ` (${so_thanh_chung})` : ''}`
+                          : 'Đã khóa'}
+                      </button>
+                      {loi && <span className="truncate text-[10px] font-medium text-[#C43B29]">Kẹt</span>}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Hệ thống Dây thừng / Cáp & Pa-lăng */}
+        <section className="border-t border-[#E6ECF2] pt-4">
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="text-xs font-semibold text-[#17202A]">
+              Dây thừng / Cáp ({(du_an.day_thung ?? []).length})
+            </h3>
+            {on_them_day_thung && (
+              <button
+                type="button"
+                onClick={on_them_day_thung}
+                className="rounded border border-[#0B63B6] bg-[#E8F2FC] px-2 py-0.5 text-[10px] font-medium text-[#0B63B6] hover:bg-[#DCEAF9]"
+              >
+                + Thêm dây
+              </button>
+            )}
+          </div>
+          {(du_an.day_thung ?? []).length === 0 ? (
+            <p className="text-[11px] text-[#7A8794]">
+              Chưa có dây cáp. Thêm ròng rọc cố định / di động và vật nặng rồi bấm "+ Thêm dây" để lắp pa-lăng thực.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {(du_an.day_thung ?? []).map((day) => {
+                const kq_day = dong_hoc.day_thung?.[day.id];
+                const da_khoa = day.da_khoa !== false;
+                return (
+                  <li
+                    key={day.id}
+                    className={`space-y-1.5 rounded border p-2 text-[11px] ${
+                      kq_day?.bi_loi
+                        ? 'border-[#F0B8B0] bg-[#FCECE9] text-[#9C2B1C]'
+                        : !da_khoa
+                        ? 'border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[#64748B]'
+                        : 'border-[#E6ECF2] bg-white text-[#51606E]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <input
+                        type="text"
+                        value={day.ten}
+                        onChange={(e) => on_sua_day_thung?.(day.id, { ten: e.target.value })}
+                        className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-0.5 font-semibold text-[#17202A] hover:border-[#D8DFE6] focus:border-[#0B63B6] focus:bg-white focus:outline-none"
+                      />
+                      {on_xoa_day_thung && (
+                        <button
+                          type="button"
+                          onClick={() => on_xoa_day_thung(day.id)}
+                          className="shrink-0 text-[#7A8794] hover:text-[#C43B29]"
+                          title="Xóa dây"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px]">Dài dây:</span>
+                      <ONhapSo
+                        value={day.chieu_dai_mm}
+                        min={40}
+                        max={2000}
+                        step={5}
+                        unit="mm"
+                        on_commit={(v) => on_sua_day_thung?.(day.id, { chieu_dai_mm: v })}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => on_sua_day_thung?.(day.id, { da_khoa: !da_khoa })}
+                        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                          da_khoa
+                            ? 'bg-[#EBF7F2] text-[#1D7A56]'
+                            : 'bg-[#E2E8F0] text-[#475569]'
+                        }`}
+                      >
+                        {da_khoa ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+                        {da_khoa ? 'Đã khóa' : 'Mở'}
+                      </button>
+                    </div>
+
+                    {kq_day && (
+                      <div className="text-[10px] leading-snug">
+                        {kq_day.bi_loi ? (
+                          <span className="font-medium text-[#C43B29]">{kq_day.ly_do}</span>
+                        ) : (
+                          <span>
+                            Thực: <b className="font-mono">{kq_day.chieu_dai_thuc_mm.toFixed(0)}</b> mm ·{' '}
+                            {kq_day.cang_day ? (
+                              <span className="font-medium text-[#1D7A56]">
+                                Căng ({kq_day.luc_cang_n.toFixed(0)} N)
+                              </span>
+                            ) : (
+                              <span className="font-medium text-[#B45309]">
+                                Chùng {kq_day.do_chung_mm.toFixed(0)} mm
+                              </span>
+                            )}{' '}
+                            · {kq_day.ty_so_loi_luc}:1
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Chuỗi điểm đi dây */}
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {day.cac_diem.map((pt, idx) => (
+                        <span
+                          key={`${pt}_${idx}`}
+                          className="inline-flex items-center gap-0.5 rounded bg-[#F2F4F7] px-1.5 py-0.5 font-mono text-[10px] text-[#17202A]"
+                        >
+                          {pt}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              on_sua_day_thung?.(day.id, {
+                                cac_diem: day.cac_diem.filter((_, i) => i !== idx),
+                              })
+                            }
+                            className="ml-0.5 text-[#7A8794] hover:text-[#C43B29]"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        on_sua_day_thung?.(day.id, {
+                          cac_diem: [...day.cac_diem, val],
+                        });
+                        e.target.value = '';
+                      }}
+                      className="w-full rounded border border-[#D8DFE6] bg-white px-1.5 py-1 text-[10px] text-[#51606E] focus:border-[#0B63B6] focus:outline-none"
                     >
-                      ×
-                    </button>
+                      <option value="">+ Thêm điểm neo / ròng rọc...</option>
+                      {du_an.chi_tiet.flatMap((ct) =>
+                        ct.cong_noi.map((c) => (
+                          <option key={`${ct.id}.${c.id}`} value={`${ct.id}.${c.id}`}>
+                            {ct.ten} ({ct.id}.{c.id})
+                          </option>
+                        )),
+                      )}
+                    </select>
                   </li>
                 );
               })}

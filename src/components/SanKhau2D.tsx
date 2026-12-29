@@ -15,6 +15,7 @@ import {
   tach_tham_chieu,
   tao_diem_vong_day_dai,
   tao_tham_chieu,
+  tim_nhom_chot_chung,
   tinh_bat_dinh_2d,
   type GoiYBatDinh,
 } from '../cokhi/bo_giai_dong_hoc';
@@ -22,8 +23,10 @@ import {
   DANH_MUC_VAT_LIEU,
   tinh_ban_kinh_chia_banh_rang,
   type ChiTietCoKhi,
+  type ChotDangChon,
   type DuAnCoKhi,
   type KetQuaDongHoc,
+  type MatPhangLamViec,
   type ToaDo2D,
 } from '../cokhi/kieu_du_lieu';
 import { ve_chi_tiet_2d_bo_sung } from './VeChiTiet2DBoSung';
@@ -65,6 +68,12 @@ interface Props {
   on_bam_chi_tiet_cong_cu: (chi_tiet_id: string) => void;
   cho_ket_noi_tu: string | null;
   thong_bao_cong_cu: string | null;
+  mat_phang?: MatPhangLamViec;
+  on_doi_mat_phang?: (mp: MatPhangLamViec) => void;
+  chot_chon?: ChotDangChon | null;
+  on_chon_chot?: (chot: ChotDangChon | null) => void;
+  on_di_chuyen_chot?: (ct_id: string, cong_id: string, rx: number, ry: number) => void;
+  on_cap_nhat_vi_tri_z?: (ct_id: string, z_mm: number) => void;
 }
 
 // Tạo chuỗi path SVG cho bánh răng trụ răng thẳng
@@ -314,6 +323,12 @@ export const SanKhau2D: React.FC<Props> = ({
   on_bam_chi_tiet_cong_cu,
   cho_ket_noi_tu,
   thong_bao_cong_cu,
+  mat_phang = 'XY',
+  on_doi_mat_phang,
+  chot_chon = null,
+  on_chon_chot,
+  on_di_chuyen_chot,
+  on_cap_nhat_vi_tri_z,
 }) => {
   const svg_ref = useRef<SVGSVGElement | null>(null);
   const da_ghi_undo_keo_ref = useRef(false);
@@ -327,6 +342,8 @@ export const SanKhau2D: React.FC<Props> = ({
     prev_y: number;
     la_nhom: boolean;
   } | null>(null);
+  const [dang_keo_chot, set_dang_keo_chot] = useState<{ ct_id: string; cong_id: string } | null>(null);
+  const [dang_keo_z, set_dang_keo_z] = useState<{ ct_id: string; start_h: number; start_v: number; orig_h: number; orig_z: number } | null>(null);
   const [khung_quet, set_khung_quet] = useState<{
     x0: number;
     y0: number;
@@ -352,6 +369,29 @@ export const SanKhau2D: React.FC<Props> = ({
     });
     return s;
   }, [va_cham_thuc_te]);
+
+  const id_ket_set = useMemo(() => {
+    const s = new Set<string>();
+    dong_hoc.chan_doan_ket.forEach((cd) => {
+      if (cd.nghiem_trong === 'ket') {
+        cd.chi_tiet_ids.forEach((id) => s.add(id));
+      }
+    });
+    return s;
+  }, [dong_hoc.chan_doan_ket]);
+
+  const rb_ket_set = useMemo(() => {
+    const s = new Set<string>();
+    dong_hoc.chan_doan_ket.forEach((cd) => {
+      if (cd.nghiem_trong === 'ket' && cd.rb_id) s.add(cd.rb_id);
+    });
+    return s;
+  }, [dong_hoc.chan_doan_ket]);
+
+  const chan_doan_ket_dau = useMemo(
+    () => dong_hoc.chan_doan_ket.find((c) => c.nghiem_trong === 'ket') ?? null,
+    [dong_hoc.chan_doan_ket],
+  );
 
   const chuyen_toa_do_svg = (clientX: number, clientY: number): ToaDo2D => {
     const svg = svg_ref.current;
@@ -399,7 +439,14 @@ export const SanKhau2D: React.FC<Props> = ({
         if (pts.length === 0) return null;
         const d =
           pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') + ' Z';
-        return { id: rb.id, d, kieu: rb.kieu_day_dai ?? 'thang', goc_a: kqa.goc_rad };
+        return {
+          id: rb.id,
+          d,
+          kieu: rb.kieu_day_dai ?? 'thang',
+          goc_a: kqa.goc_rad,
+          da_khoa: rb.da_khoa !== false,
+          duoc_dan_dong: kqa.duoc_dan_dong && Math.abs(kqa.rpm_thuc) > 0.01,
+        };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
   }, [du_an, dong_hoc]);
@@ -501,6 +548,54 @@ export const SanKhau2D: React.FC<Props> = ({
       return;
     }
 
+    if (dang_keo_chot && on_di_chuyen_chot) {
+      const pt = chuyen_toa_do_svg(e.clientX, e.clientY);
+      const ct = du_an.chi_tiet.find((c) => c.id === dang_keo_chot.ct_id);
+      const kq = dong_hoc.chi_tiet[dang_keo_chot.ct_id];
+      if (!ct || !kq) return;
+      const dx = pt.x - kq.x;
+      const dy = pt.y - kq.y;
+      const cos = Math.cos(-kq.goc_rad);
+      const sin = Math.sin(-kq.goc_rad);
+      let rx = dx * cos - dy * sin;
+      let ry = dx * sin + dy * cos;
+      if (bat_smart_snap && !e.altKey) {
+        rx = Math.round(rx);
+        ry = Math.round(ry);
+      } else {
+        rx = Math.round(rx * 2) / 2;
+        ry = Math.round(ry * 2) / 2;
+      }
+      if (!da_ghi_undo_keo_ref.current) {
+        on_bat_dau_keo();
+        da_ghi_undo_keo_ref.current = true;
+      }
+      on_di_chuyen_chot(ct.id, dang_keo_chot.cong_id, rx, ry);
+      return;
+    }
+
+    if (dang_keo_z) {
+      const pt = chuyen_toa_do_svg(e.clientX, e.clientY);
+      const ct = du_an.chi_tiet.find((c) => c.id === dang_keo_z.ct_id);
+      if (!ct) return;
+      const dh = pt.x - dang_keo_z.start_h;
+      const dv = pt.y - dang_keo_z.start_v;
+      const snap = (v: number) => (bat_smart_snap && !e.altKey ? Math.round(v / 2) * 2 : Math.round(v * 2) / 2);
+      if (!da_ghi_undo_keo_ref.current) {
+        on_bat_dau_keo();
+        da_ghi_undo_keo_ref.current = true;
+      }
+      const next_h = snap(dang_keo_z.orig_h + dh);
+      const next_z = Math.max(-40, Math.min(200, snap(dang_keo_z.orig_z - dv)));
+      if (mat_phang === 'XZ') {
+        on_cap_nhat_vi_tri(ct.id, next_h, ct.vi_tri.y);
+      } else {
+        on_cap_nhat_vi_tri(ct.id, ct.vi_tri.x, next_h);
+      }
+      on_cap_nhat_vi_tri_z?.(ct.id, next_z);
+      return;
+    }
+
     if (dang_keo_ct) {
       const pt = chuyen_toa_do_svg(e.clientX, e.clientY);
       if (dang_keo_ct.la_nhom) {
@@ -583,6 +678,14 @@ export const SanKhau2D: React.FC<Props> = ({
       }
       set_khung_quet(null);
     }
+    if (dang_keo_chot) {
+      set_dang_keo_chot(null);
+      da_ghi_undo_keo_ref.current = false;
+    }
+    if (dang_keo_z) {
+      set_dang_keo_z(null);
+      da_ghi_undo_keo_ref.current = false;
+    }
     if (dang_keo_ct) {
       set_dang_keo_ct(null);
       set_goi_y_snap(null);
@@ -599,6 +702,8 @@ export const SanKhau2D: React.FC<Props> = ({
   const reset_khung_nhin = () => {
     set_view_box({ x: 0, y: 20, w: 460, h: 380 });
   };
+
+  const nhom_chot_chung = useMemo(() => tim_nhom_chot_chung(du_an), [du_an]);
 
   const can_hien_cong =
     cong_cu === 'noi_thanh' || cong_cu === 'quy_dao' || Boolean(cho_ket_noi_tu);
@@ -715,6 +820,7 @@ export const SanKhau2D: React.FC<Props> = ({
         {/* Đường dây đai tiếp tuyến */}
         {cac_day_dai.map((dd) => {
           const chon = rang_buoc_chon_id === dd.id;
+          const bi_ket = rb_ket_set.has(dd.id);
           return (
             <g
               key={dd.id}
@@ -724,21 +830,23 @@ export const SanKhau2D: React.FC<Props> = ({
                 on_chon_chi_tiet(null);
               }}
               className="cursor-pointer"
+              opacity={dd.da_khoa ? 1 : 0.45}
             >
               <path
                 d={dd.d}
                 fill="none"
-                stroke={chon ? '#0B63B6' : '#2D3748'}
-                strokeWidth={chon ? 5.5 : 4.2}
+                stroke={bi_ket ? '#C43B29' : chon ? '#0B63B6' : dd.da_khoa ? '#2D3748' : '#94A3B8'}
+                strokeWidth={bi_ket ? 5.6 : chon ? 5.5 : 4.2}
                 strokeLinejoin="round"
+                strokeDasharray={dd.da_khoa ? undefined : '7 5'}
               />
               <path
                 d={dd.d}
                 fill="none"
-                stroke={dd.kieu === 'cheo' ? '#E2B45A' : '#94A3B8'}
+                stroke={bi_ket ? '#FCECE9' : dd.kieu === 'cheo' ? '#E2B45A' : '#94A3B8'}
                 strokeWidth={1.1}
                 strokeDasharray="5 7"
-                strokeDashoffset={-dd.goc_a * 32}
+                strokeDashoffset={dd.da_khoa && dd.duoc_dan_dong ? -dd.goc_a * 32 : 0}
               />
             </g>
           );
@@ -769,20 +877,134 @@ export const SanKhau2D: React.FC<Props> = ({
             );
           })}
 
-        {/* Các chi tiết cơ khí */}
-        {danh_sach_sap_xep.map((ct) => {
+        {/* Đường dây thừng / cáp hệ ròng rọc – vật nặng */}
+        {mat_phang === 'XY' &&
+          (du_an.day_thung ?? []).map((day) => {
+            const kq_day = dong_hoc.day_thung?.[day.id];
+            const pts = kq_day?.diem_duong_day ?? [];
+            if (pts.length < 2) return null;
+            const d = pts
+              .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+              .join(' ');
+            const da_khoa = day.da_khoa !== false;
+            const mau = kq_day?.bi_loi
+              ? '#C43B29'
+              : !da_khoa
+              ? '#94A3B8'
+              : kq_day?.cang_day
+              ? '#1E293B'
+              : '#D97706';
+            const mid = pts[Math.floor(pts.length * 0.5)];
+            return (
+              <g key={`rope_${day.id}`} pointerEvents="none">
+                <path
+                  d={d}
+                  fill="none"
+                  stroke={mau}
+                  strokeWidth={kq_day?.bi_loi ? 3.8 : 2.8}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray={!da_khoa ? '6 4' : kq_day && !kq_day.cang_day ? '5 3' : undefined}
+                />
+                {mid && kq_day && (
+                  <g transform={`translate(${mid.x.toFixed(1)} ${(mid.y - 12).toFixed(1)})`}>
+                    <rect x={-32} y={-9} width={64} height={15} rx={3} fill="#FFFFFF" fillOpacity={0.9} stroke={mau} strokeWidth={0.9} />
+                    <text
+                      x={0}
+                      y={2}
+                      textAnchor="middle"
+                      fontSize={7.6}
+                      fontWeight={700}
+                      fill={mau}
+                      className="font-mono"
+                    >
+                      {kq_day.ty_so_loi_luc > 1 ? `${kq_day.ty_so_loi_luc}:1 · ` : ''}
+                      {kq_day.bi_loi ? 'Quá ngắn' : kq_day.cang_day ? `${kq_day.luc_cang_n.toFixed(0)}N` : 'Chùng'}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+
+        {/* Chế độ mặt phẳng chiếu đứng XZ / YZ để căn chỉnh cao độ Z trực tiếp */}
+        {mat_phang !== 'XY' && (
+          <g>
+            <line x1={-1000} y1={280} x2={1500} y2={280} stroke="#475569" strokeWidth={2} />
+            <text x={32} y={294} fontSize={9.5} fill="#475569" className="font-mono" fontWeight={700}>
+              Mặt bàn Z = 0 mm
+            </text>
+            {danh_sach_sap_xep.map((ct) => {
+              const kq = dong_hoc.chi_tiet[ct.id];
+              const h_val = mat_phang === 'XZ' ? (kq?.x ?? ct.vi_tri.x) : (kq?.y ?? ct.vi_tri.y);
+              const z_val = (ct.vi_tri_z_mm ?? ct.lop_z * 16 + 2) + (ct.bu_z_mm ?? 0);
+              const day = Math.max(5, ct.do_day_mm);
+              const y_top = 280 - (z_val + day) * 2.2;
+              const rect_h = Math.max(8, day * 2.2);
+              const rect_w = Math.max(24, Math.min(120, (ct.thong_so.chieu_dai ?? ct.thong_so.duong_kinh_puly ?? 56) * 0.9));
+              const vl = DANH_MUC_VAT_LIEU[ct.thong_so.vat_lieu];
+              const chon = da_chon_set.has(ct.id);
+              return (
+                <g
+                  key={`elev_${ct.id}`}
+                  className="cursor-move"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    const pt = chuyen_toa_do_svg(e.clientX, e.clientY);
+                    on_chon_chi_tiet(ct.id);
+                    da_ghi_undo_keo_ref.current = false;
+                    set_dang_keo_z({
+                      ct_id: ct.id,
+                      start_h: pt.x,
+                      start_v: pt.y,
+                      orig_h: mat_phang === 'XZ' ? ct.vi_tri.x : ct.vi_tri.y,
+                      orig_z: ct.vi_tri_z_mm ?? ct.lop_z * 16 + 2,
+                    });
+                    svg_ref.current?.setPointerCapture(e.pointerId);
+                  }}
+                >
+                  <rect
+                    x={h_val - rect_w * 0.5}
+                    y={y_top}
+                    width={rect_w}
+                    height={rect_h}
+                    rx={3}
+                    fill={vl.mau_2d}
+                    stroke={chon ? '#0B63B6' : vl.vien_2d}
+                    strokeWidth={chon ? 2.2 : 1.2}
+                  />
+                  <text
+                    x={h_val}
+                    y={y_top - 4}
+                    textAnchor="middle"
+                    fontSize={8}
+                    fontWeight={600}
+                    fill={chon ? '#0B63B6' : '#334155'}
+                    className="font-mono"
+                  >
+                    {ct.ten.slice(0, 14)} · Z={Math.round(z_val)}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
+
+        {/* Các chi tiết cơ khí (mặt phẳng XY) */}
+        {mat_phang === 'XY' && danh_sach_sap_xep.map((ct) => {
           const kq = dong_hoc.chi_tiet[ct.id];
           const x = kq?.x ?? ct.vi_tri.x;
           const y = kq?.y ?? ct.vi_tri.y;
           const la_than_co_dinh =
             ct.loai === 'cam_tru_ranh' ||
             ct.loai === 'bo_dieu_toc_watt' ||
-            ct.loai === 'khop_thoat_neo';
+            ct.loai === 'khop_thoat_neo' ||
+            ct.loai === 'truc_vit_banh_vit';
           const goc_deg =
             ((la_than_co_dinh ? ct.goc_pha_rad : (kq?.goc_rad ?? ct.goc_pha_rad)) * 180) / Math.PI;
           const vl = DANH_MUC_VAT_LIEU[ct.thong_so.vat_lieu];
           const dang_chon = da_chon_set.has(ct.id);
-          const co_canh_bao = Boolean(kq?.canh_bao) || id_va_cham_set.has(ct.id);
+          const co_canh_bao = Boolean(kq?.canh_bao) || id_va_cham_set.has(ct.id) || id_ket_set.has(ct.id);
           const dang_hover = hover_ct_id === ct.id;
           const vien = co_canh_bao
             ? '#C43B29'
@@ -1124,11 +1346,67 @@ export const SanKhau2D: React.FC<Props> = ({
                 );
               })()}
 
-              {/* Con trượt */}
+              {/* Con trượt & Phụ kiện đầu công tác */}
               {ct.loai === 'con_truot' && (() => {
                 const s = ct.thong_so.kich_thuoc_khoi ?? 28;
+                const dau = ct.thong_so.dau_cong_tac ?? 'khong';
+                const huong = ct.thong_so.huong_dau_cong_tac ?? 1;
+                const len = Math.max(32, ct.thong_so.chieu_dai_dau_cong_tac ?? 64);
+                const x_bat_dau = s * 0.68;
                 return (
                   <>
+                    {dau !== 'khong' && (
+                      <g transform={huong === -1 ? 'scale(-1, 1)' : undefined}>
+                        {dau === 'luoi_cua' && (() => {
+                          const so_rang = Math.max(4, Math.floor((len - 12) / 9));
+                          const step = (len - 10) / so_rang;
+                          const rang_path = Array.from({ length: so_rang }, (_, i) => {
+                            const tx = x_bat_dau + len - (i + 0.5) * step;
+                            const bx = x_bat_dau + len - (i + 1) * step;
+                            return `L ${tx.toFixed(1)} 9.5 L ${bx.toFixed(1)} 4.5`;
+                          }).join(' ');
+                          return (
+                            <g>
+                              <rect x={x_bat_dau - 1} y={-5.5} width={12} height={11} rx={2} fill="#334155" />
+                              <path
+                                d={`M ${x_bat_dau + 10} -6 L ${x_bat_dau + len} -3.5 L ${x_bat_dau + len} 4.5 ${rang_path} Z`}
+                                fill="#CBD5E1"
+                                stroke="#334155"
+                                strokeWidth={1.15}
+                                strokeLinejoin="round"
+                              />
+                              <line x1={x_bat_dau + 14} y1={-1.5} x2={x_bat_dau + len - 6} y2={-0.8} stroke="#FFFFFF" strokeWidth={1.1} opacity={0.7} />
+                            </g>
+                          );
+                        })()}
+                        {dau === 'dau_bua' && (
+                          <g>
+                            <rect x={x_bat_dau - 1} y={-4} width={len * 0.72} height={8} rx={1.5} fill="#94A3B8" stroke="#334155" strokeWidth={1.1} />
+                            <rect x={x_bat_dau + len * 0.66} y={-16} width={18} height={32} rx={3} fill="#D97706" stroke="#78350F" strokeWidth={1.3} />
+                            <line x1={x_bat_dau + len * 0.66 + 14} y1={-14} x2={x_bat_dau + len * 0.66 + 14} y2={14} stroke="#FEF3C7" strokeWidth={1.5} opacity={0.75} />
+                          </g>
+                        )}
+                        {dau === 'kim_khau' && (
+                          <g>
+                            <rect x={x_bat_dau - 1} y={-6} width={16} height={12} rx={2} fill="#475569" stroke="#1E293B" strokeWidth={1.1} />
+                            <polygon
+                              points={`${x_bat_dau + 14},-3.2 ${x_bat_dau + len},0 ${x_bat_dau + 14},3.2`}
+                              fill="#E2E8F0"
+                              stroke="#334155"
+                              strokeWidth={1.1}
+                              strokeLinejoin="round"
+                            />
+                            <ellipse cx={x_bat_dau + len - 14} cy={0} rx={3.5} ry={1.1} fill="#FFFFFF" stroke="#475569" strokeWidth={0.7} />
+                          </g>
+                        )}
+                        {dau === 'thanh_day' && (
+                          <g>
+                            <rect x={x_bat_dau - 1} y={-4.2} width={len - 10} height={8.4} rx={2} fill="#94A3B8" stroke="#334155" strokeWidth={1.1} />
+                            <rect x={x_bat_dau + len - 12} y={-13} width={10} height={26} rx={2.5} fill="#0B63B6" stroke="#1B558A" strokeWidth={1.2} />
+                          </g>
+                        )}
+                      </g>
+                    )}
                     <rect
                       x={-s * 0.68}
                       y={-s * 0.48}
@@ -1293,35 +1571,153 @@ export const SanKhau2D: React.FC<Props> = ({
           );
         })}
 
-        {/* Hiển thị cổng nối khi dùng công cụ nối thanh hoặc chọn điểm quỹ đạo */}
-        {can_hien_cong &&
-          du_an.chi_tiet.map((ct) => {
-            const kq = dong_hoc.chi_tiet[ct.id];
-            if (!kq) return null;
-            return ct.cong_noi.map((cong) => {
-              const ref = tao_tham_chieu(ct.id, cong.id);
-              const pt = kq.cong_the_gioi[cong.id];
-              if (!pt) return null;
-              const dang_chon_tu = cho_ket_noi_tu === ref;
-              const dang_theo_doi = du_an.theo_doi_quy_dao.includes(ref);
-              return (
-                <circle
-                  key={ref}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={dang_chon_tu ? 7.5 : 5.8}
-                  fill={dang_chon_tu ? '#0B63B6' : dang_theo_doi ? '#B47012' : '#FFFFFF'}
-                  stroke={dang_chon_tu ? '#FFFFFF' : '#0B63B6'}
-                  strokeWidth={2}
-                  className="cursor-pointer"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    on_chon_cong_noi(ref);
-                  }}
-                />
-              );
-            });
+        {/* Hiển thị cổng nối / chốt độc lập: chọn trực tiếp, kéo riêng và hiện tên chốt */}
+        {mat_phang === 'XY' &&
+          du_an.chi_tiet
+            .filter(
+              (ct) =>
+                can_hien_cong ||
+                da_chon_set.has(ct.id) ||
+                chot_chon?.chi_tiet_id === ct.id ||
+                hover_ct_id === ct.id,
+            )
+            .map((ct) => {
+              const kq = dong_hoc.chi_tiet[ct.id];
+              if (!kq) return null;
+              return ct.cong_noi.map((cong) => {
+                const ref = tao_tham_chieu(ct.id, cong.id);
+                const pt = kq.cong_the_gioi[cong.id];
+                if (!pt) return null;
+                const dang_chon_tu = cho_ket_noi_tu === ref;
+                const dang_theo_doi = du_an.theo_doi_quy_dao.includes(ref);
+                const dang_chon_chot =
+                  chot_chon?.chi_tiet_id === ct.id && chot_chon?.cong_id === cong.id;
+                const r_pin = cong.ban_kinh_chot ? Math.max(4.5, Math.min(10, cong.ban_kinh_chot)) : 5.4;
+                const mau_vien = dang_chon_chot
+                  ? '#0284C7'
+                  : cong.doc_lap
+                  ? '#D97706'
+                  : '#0B63B6';
+                return (
+                  <g key={ref}>
+                    {dang_chon_chot && (
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={r_pin + 5.5}
+                        fill="#38BDF8"
+                        fillOpacity={0.22}
+                        stroke="#0284C7"
+                        strokeWidth={1.8}
+                        strokeDasharray="3 2"
+                        pointerEvents="none"
+                      />
+                    )}
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={dang_chon_tu ? 7.5 : dang_chon_chot ? r_pin + 1.5 : r_pin}
+                      fill={
+                        dang_chon_tu
+                          ? '#0B63B6'
+                          : dang_chon_chot
+                          ? '#0284C7'
+                          : dang_theo_doi
+                          ? '#B47012'
+                          : cong.doc_lap
+                          ? '#FEF3C7'
+                          : '#FFFFFF'
+                      }
+                      stroke={dang_chon_tu || dang_chon_chot ? '#FFFFFF' : mau_vien}
+                      strokeWidth={2}
+                      className={cong_cu === 'chon_keo' && cong.loai !== 'tam' ? 'cursor-move' : 'cursor-pointer'}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        if (can_hien_cong) {
+                          on_chon_cong_noi(ref);
+                          return;
+                        }
+                        on_chon_chi_tiet(ct.id);
+                        on_chon_chot?.({ chi_tiet_id: ct.id, cong_id: cong.id });
+                        if (cong_cu === 'chon_keo' && cong.loai !== 'tam' && on_di_chuyen_chot) {
+                          da_ghi_undo_keo_ref.current = false;
+                          set_dang_keo_chot({ ct_id: ct.id, cong_id: cong.id });
+                          svg_ref.current?.setPointerCapture(e.pointerId);
+                        }
+                      }}
+                    />
+                    {(dang_chon_chot || (da_chon_set.has(ct.id) && cong.loai !== 'tam')) && (
+                      <text
+                        x={pt.x}
+                        y={pt.y - r_pin - 6}
+                        textAnchor="middle"
+                        fontSize={7.8}
+                        fontWeight={700}
+                        fill={dang_chon_chot ? '#0369A1' : '#475569'}
+                        className="font-mono pointer-events-none"
+                      >
+                        {cong.id}
+                      </text>
+                    )}
+                  </g>
+                );
+              });
+            })}
+
+        {/* Đánh dấu đường nét đứt cho các mối nối đang Mở (chưa khóa truyền động) */}
+        {du_an.rang_buoc
+          .filter((rb) => rb.da_khoa === false && rb.loai !== 'day_dai')
+          .map((rb) => {
+            const ta = tach_tham_chieu(rb.a);
+            const tb = tach_tham_chieu(rb.b);
+            const pa = dong_hoc.chi_tiet[ta.chi_tiet_id]?.cong_the_gioi[ta.cong_id];
+            const pb = dong_hoc.chi_tiet[tb.chi_tiet_id]?.cong_the_gioi[tb.cong_id];
+            if (!pa || !pb) return null;
+            return (
+              <line
+                key={`mo_${rb.id}`}
+                x1={pa.x}
+                y1={pa.y}
+                x2={pb.x}
+                y2={pb.y}
+                stroke="#64748B"
+                strokeWidth={1.6}
+                strokeDasharray="4 4"
+                opacity={0.75}
+                pointerEvents="none"
+              />
+            );
           })}
+
+        {/* Đánh dấu các chốt đang dùng chung hoặc đã Khóa chốt (luôn hiển thị rõ để dễ kiểm tra) */}
+        {Array.from(nhom_chot_chung.values()).map((nhom) => {
+          const pt = dong_hoc.chi_tiet[nhom.chi_tiet_id]?.cong_the_gioi[nhom.cong_id];
+          if (!pt) return null;
+          const mau_vien = nhom.da_khoa ? '#D97706' : '#0B63B6';
+          const mau_nen = nhom.da_khoa ? '#FEF3C7' : '#E8F2FC';
+          return (
+            <g key={`lock_${nhom.ref}`} pointerEvents="none">
+              <circle cx={pt.x} cy={pt.y} r={10.5} fill={mau_nen} fillOpacity={0.55} stroke={mau_vien} strokeWidth={1.7} strokeDasharray={nhom.da_khoa ? undefined : '3 2'} />
+              <circle cx={pt.x} cy={pt.y} r={4.6} fill={mau_vien} stroke="#FFFFFF" strokeWidth={1.2} />
+              {nhom.chi_tiet_lien_ket.length >= 2 && (
+                <g transform={`translate(${pt.x + 11}, ${pt.y - 11})`}>
+                  <circle r={6.5} fill={mau_vien} stroke="#FFFFFF" strokeWidth={1} />
+                  <text
+                    x={0}
+                    y={2.4}
+                    textAnchor="middle"
+                    fontSize={7.2}
+                    fontWeight={700}
+                    fill="#FFFFFF"
+                    className="font-mono"
+                  >
+                    {nhom.chi_tiet_lien_ket.length}
+                  </text>
+                </g>
+              )}
+            </g>
+          );
+        })}
 
         {/* Vòng bắt dính Smart Snap khi đang kéo chi tiết */}
         {goi_y_snap && goi_y_snap.loai !== 'luoi' && (
@@ -1390,14 +1786,64 @@ export const SanKhau2D: React.FC<Props> = ({
             />
           </g>
         ))}
+
+        {/* Điểm đánh dấu đỏ tại các khớp/ràng buộc bị kẹt hình học hoặc tự hãm */}
+        {dong_hoc.chan_doan_ket
+          .filter((cd) => cd.nghiem_trong === 'ket' && cd.diem_ket)
+          .map((cd, idx) => (
+            <g key={`ket_${idx}`} pointerEvents="none">
+              <circle
+                cx={cd.diem_ket!.x}
+                cy={cd.diem_ket!.y}
+                r={14}
+                fill="#C43B29"
+                fillOpacity={0.16}
+                stroke="#C43B29"
+                strokeWidth={2}
+                strokeDasharray="4 2"
+              />
+              <circle cx={cd.diem_ket!.x} cy={cd.diem_ket!.y} r={4.5} fill="#C43B29" stroke="#FFFFFF" strokeWidth={1.2} />
+            </g>
+          ))}
       </svg>
 
-      {/* Thanh nhãn & nút căn giữa không bao giờ đè lên nhau trên màn hình nhỏ */}
+      {/* Thẻ chẩn đoán kẹt cụ thể ở góc trên bên dưới thanh nhãn */}
+      {chan_doan_ket_dau && (
+        <div className="pointer-events-none absolute top-11 right-2.5 left-2.5 flex justify-center">
+          <div className="max-w-lg rounded-md border border-[#F0B8B0] bg-[#FCECE9]/96 px-3 py-1.5 text-[11px] text-[#9C2B1C] shadow-xs">
+            <span className="font-semibold">Kẹt khớp: {chan_doan_ket_dau.tham_so}</span>
+            <span className="mx-1.5 text-[#C43B29]">·</span>
+            <span>Hiện tại: <b className="font-mono">{chan_doan_ket_dau.gia_tri_hien_tai}</b></span>
+            <span className="mx-1.5 text-[#C43B29]">·</span>
+            <span>Hợp lệ: <b className="font-mono">{chan_doan_ket_dau.khoang_hop_le}</b></span>
+          </div>
+        </div>
+      )}
+
+      {/* Thanh nhãn, chuyển mặt phẳng làm việc XY/XZ/YZ & nút căn giữa */}
       <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 rounded border border-[#D8DFE6]/80 bg-white/92 px-2 py-1 text-xs text-[#51606E]">
-          <span className="truncate font-semibold text-[#17202A]">2D Thiết kế</span>
-          <span className="hidden sm:inline" aria-hidden="true">·</span>
-          <span className="hidden sm:inline tabular-nums whitespace-nowrap">mm</span>
+        <div className="pointer-events-auto flex min-w-0 items-center gap-1.5 rounded border border-[#D8DFE6]/80 bg-white/92 px-2 py-1 text-xs text-[#51606E]">
+          <span className="truncate font-semibold text-[#17202A]">2D</span>
+          {on_doi_mat_phang && (
+            <div className="flex rounded border border-[#D8DFE6] bg-[#F7F9FB] p-0.5 text-[10px]">
+              {(['XY', 'XZ', 'YZ'] as const).map((mp) => (
+                <button
+                  key={mp}
+                  type="button"
+                  onClick={() => on_doi_mat_phang(mp)}
+                  className={`rounded px-1.5 py-0.5 font-mono font-semibold transition-colors ${
+                    mat_phang === mp
+                      ? 'bg-[#0B63B6] text-white'
+                      : 'text-[#51606E] hover:text-[#17202A]'
+                  }`}
+                  title={`Chuyển mặt phẳng làm việc ${mp}`}
+                >
+                  {mp}
+                </button>
+              ))}
+            </div>
+          )}
+          <span className="hidden sm:inline tabular-nums whitespace-nowrap text-[11px]">mm</span>
         </div>
 
         <button

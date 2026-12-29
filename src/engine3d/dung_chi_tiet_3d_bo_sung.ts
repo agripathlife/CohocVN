@@ -138,7 +138,37 @@ export function dung_chi_tiet_3d_bo_sung(
         pin.rotation.x = Math.PI / 2;
         pin.position.set(r * 0.55, 0, depth * 0.5 + 0.08);
         group.add(pin);
+        const di_dong = ts.kieu_rong_roc === 'di_dong';
+        const clevis = new THREE.Mesh(
+          new THREE.BoxGeometry(0.28, r + 0.35, depth + 0.18),
+          di_dong ? new THREE.MeshStandardMaterial({ color: 0x0b63b6, metalness: 0.55, roughness: 0.35 }) : vat_lieu_truc,
+        );
+        clevis.position.set(0, di_dong ? -(r + 0.2) * 0.5 : (r + 0.2) * 0.5, depth * 0.5);
+        group.add(clevis);
       }
+      return true;
+    }
+
+    case 'vat_nang': {
+      const w = (ts.rong_vat_mm ?? 34) * TY_LE_3D;
+      const h = (ts.cao_vat_mm ?? 36) * TY_LE_3D;
+      const shape = new THREE.Shape();
+      shape.moveTo(-w * 0.36, h * 0.5);
+      shape.lineTo(w * 0.36, h * 0.5);
+      shape.lineTo(w * 0.52, -h * 0.5);
+      shape.lineTo(-w * 0.52, -h * 0.5);
+      shape.closePath();
+      const body = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.035, bevelSegments: 2 }),
+        mat,
+      );
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+      const hook = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.06, 8, 18), vat_lieu_truc);
+      hook.position.set(0, h * 0.5 + 0.16, depth * 0.5);
+      hook.castShadow = true;
+      group.add(hook);
       return true;
     }
 
@@ -371,32 +401,65 @@ export function dung_chi_tiet_3d_bo_sung(
 
     case 'truc_vit_banh_vit': {
       const r = Math.max(0.65, tinh_ban_kinh_chia_banh_rang(ct) * 0.82 * TY_LE_3D);
+
+      // Bánh vít ở tâm quay độc lập quanh trục Z theo đúng tỷ số truyền
+      const wheel_spin = new THREE.Group();
+      wheel_spin.name = 'worm_wheel_spin';
+      wheel_spin.position.z = depth * 0.45;
       const wheel = new THREE.Mesh(new THREE.CylinderGeometry(r, r, depth * 0.72, 30), mat);
       wheel.rotation.x = Math.PI / 2;
-      wheel.position.z = depth * 0.45;
       wheel.castShadow = true;
-      group.add(wheel);
+      wheel_spin.add(wheel);
+
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.34, r * 0.34, depth * 0.82, 20), vat_lieu_truc);
+      hub.rotation.x = Math.PI / 2;
+      wheel_spin.add(hub);
 
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
         const notch = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, depth * 0.78), vat_lieu_dong_thau_phu);
-        notch.position.set(Math.cos(a) * r * 0.96, -Math.sin(a) * r * 0.96, depth * 0.45);
+        notch.position.set(Math.cos(a) * r * 0.96, -Math.sin(a) * r * 0.96, 0);
         notch.rotation.z = -a;
-        group.add(notch);
+        wheel_spin.add(notch);
       }
+      group.add(wheel_spin);
 
+      // Trục vít nằm ngang cố định vị trí trên 2 gối đỡ, tự quay quanh tâm trục X
       const y_worm = r + 9 * TY_LE_3D;
-      const worm = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, r * 2.3, 20), vat_lieu_truc);
+      const dai_vit = r * 2.45;
+
+      const bearing_geo = new THREE.BoxGeometry(0.28, 0.82, depth * 0.85);
+      [-dai_vit * 0.52, dai_vit * 0.52].forEach((bx) => {
+        const b = new THREE.Mesh(bearing_geo, vat_lieu_truc);
+        b.position.set(bx, y_worm, depth * 0.45);
+        b.castShadow = true;
+        group.add(b);
+      });
+
+      const worm_shaft_spin = new THREE.Group();
+      worm_shaft_spin.name = 'worm_shaft_spin';
+      worm_shaft_spin.position.set(0, y_worm, depth * 0.45);
+      const worm = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, dai_vit, 20), vat_lieu_truc);
       worm.rotation.z = Math.PI / 2;
-      worm.position.set(0, y_worm, depth * 0.45);
       worm.castShadow = true;
-      group.add(worm);
+      worm_shaft_spin.add(worm);
+      // Vạch then nhỏ để nhìn rõ trục vít đang tự quay quanh trục X
+      const key_mark = new THREE.Mesh(new THREE.BoxGeometry(dai_vit * 0.92, 0.08, 0.12), vat_lieu_dong_thau_phu);
+      key_mark.position.set(0, 0.24, 0);
+      worm_shaft_spin.add(key_mark);
+      group.add(worm_shaft_spin);
+
+      // Nhóm vòng ren xoắn tịnh tiến theo pha quay trục X tạo cảm giác ren ăn khớp thực
+      const threads_grp = new THREE.Group();
+      threads_grp.name = 'worm_threads_group';
+      threads_grp.position.set(0, y_worm, depth * 0.45);
       for (let i = -3; i <= 3; i++) {
         const ring = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.065, 8, 20), vat_lieu_dong_thau_phu);
         ring.rotation.y = Math.PI / 2 + 0.18;
-        ring.position.set(i * 0.32, y_worm, depth * 0.45);
-        group.add(ring);
+        ring.position.set(i * 0.32, 0, 0);
+        threads_grp.add(ring);
       }
+      group.add(threads_grp);
       return true;
     }
 

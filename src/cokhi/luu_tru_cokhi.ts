@@ -47,6 +47,7 @@ export function xac_thuc_du_an_cokhi(du_lieu: unknown): DuAnCoKhi | null {
     rang_buoc: obj.rang_buoc,
     nguon_dong: Array.isArray(obj.nguon_dong) ? obj.nguon_dong : [],
     theo_doi_quy_dao: Array.isArray(obj.theo_doi_quy_dao) ? obj.theo_doi_quy_dao : [],
+    day_thung: Array.isArray(obj.day_thung) ? obj.day_thung : [],
   };
 }
 

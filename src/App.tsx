@@ -8,6 +8,7 @@ import {
   Hand,
   Layers,
   Link2,
+  Lock,
   Magnet,
   MousePointer2,
   PanelLeft,
@@ -30,6 +31,7 @@ import {
 import {
   giai_dong_hoc,
   tach_tham_chieu,
+  tim_nhom_chot_chung,
   tinh_khoang_cach_an_khop_rang,
   type GoiYBatDinh,
 } from './cokhi/bo_giai_dong_hoc';
@@ -38,9 +40,13 @@ import {
   tao_chi_tiet_mac_dinh,
   tao_id_ngan,
   type ChiTietCoKhi,
+  type ChotDangChon,
+  type CongNoi,
+  type DayThungCoKhi,
   type DuAnCoKhi,
   type KetQuaDongHoc,
   type LoaiChiTiet,
+  type MatPhangLamViec,
   type NguonDongCoKhi,
   type RangBuocCoKhi,
   type ToaDo2D,
@@ -93,6 +99,8 @@ export default function App() {
   const [mo_tuy_chon_nho, set_mo_tuy_chon_nho] = useState(false);
 
   const [cong_cu, set_cong_cu] = useState<CongCu2D>('quay_tay');
+  const [mat_phang, set_mat_phang] = useState<MatPhangLamViec>('XY');
+  const [chot_chon, set_chot_chon] = useState<ChotDangChon | null>(null);
   const [danh_sach_chon_ids, set_danh_sach_chon_ids] = useState<string[]>(['tay_quay_01']);
   const [rang_buoc_chon_id, set_rang_buoc_chon_id] = useState<string | null>(null);
   const chi_tiet_chon_id =
@@ -100,6 +108,8 @@ export default function App() {
 
   const chon_mot_chi_tiet = useCallback((id: string | null) => {
     set_danh_sach_chon_ids(id ? [id] : []);
+    if (!id) set_chot_chon(null);
+    else set_chot_chon((prev) => (prev && prev.chi_tiet_id !== id ? null : prev));
   }, []);
 
   // Lịch sử Hoàn tác / Làm lại (Undo / Redo)
@@ -114,9 +124,22 @@ export default function App() {
   const [dang_chay, set_dang_chay] = useState(true);
   const [he_so_toc_do, set_he_so_toc_do] = useState(1.0);
   const [thoi_gian_giay, set_thoi_gian_giay] = useState(0);
+  const [step_tick, set_step_tick] = useState(0);
+  const goc_tich_luy_ref = useRef<Record<string, number>>({});
+  const pha_tich_luy_ref = useRef<Record<string, number>>({});
+  const dt_buoc_ref = useRef(0);
+  const prev_bi_ket_ref = useRef(false);
   const [ghi_de_goc_tay, set_ghi_de_goc_tay] = useState<Record<string, number>>({});
   const [hien_quy_dao, set_hien_quy_dao] = useState(true);
   const [x_ray, set_x_ray] = useState(false);
+  const [hien_nen_3d, set_hien_nen_3d] = useState<boolean>(() => {
+    try {
+      const luu = localStorage.getItem('co_hoc_vn_hien_nen_3d');
+      return luu === null ? true : luu === '1';
+    } catch {
+      return true;
+    }
+  });
   const [phan_lop_z, set_phan_lop_z] = useState(0);
   const [dang_ghi_video, set_dang_ghi_video] = useState(false);
   const [bat_smart_snap, set_bat_smart_snap] = useState<boolean>(() => {
@@ -185,6 +208,14 @@ export default function App() {
     }
   }, [chan_khi_va_cham]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('co_hoc_vn_hien_nen_3d', hien_nen_3d ? '1' : '0');
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }, [hien_nen_3d]);
+
   const hien_thong_bao = useCallback((msg: string) => {
     set_thong_bao(msg);
   }, []);
@@ -195,43 +226,79 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [thong_bao]);
 
-  // Vòng lặp thời gian thực cho chuyển động quay tự động
+  // Vòng lặp tích phân từng bước (incremental stepping) — dừng ngay khi kẹt hoặc va chạm
   useEffect(() => {
-    if (!dang_chay || Object.keys(ghi_de_goc_tay).length > 0) return;
+    if (!dang_chay || Object.keys(ghi_de_goc_tay).length > 0) {
+      dt_buoc_ref.current = 0;
+      return;
+    }
     let raf_id = 0;
     let last = performance.now();
     const step = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)) * he_so_toc_do;
       last = now;
-      set_thoi_gian_giay((prev) => prev + dt * he_so_toc_do);
+      dt_buoc_ref.current = dt;
+      set_step_tick((prev) => prev + 1);
+      set_thoi_gian_giay((prev) => prev + dt);
       raf_id = requestAnimationFrame(step);
     };
     raf_id = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf_id);
+    return () => {
+      cancelAnimationFrame(raf_id);
+      dt_buoc_ref.current = 0;
+    };
   }, [dang_chay, he_so_toc_do, ghi_de_goc_tay]);
 
-  // Giải động học 2D tại frame hiện tại
-  const dong_hoc = useMemo(() => {
+  // Tính tầng Z chống va chạm (chỉ phụ thuộc cấu trúc dự án)
+  const ket_qua_z = useMemo(() => giai_tang_z_chong_va_cham(du_an), [du_an]);
+
+  // Giải ràng buộc động học thực tế tại bước hiện tại (No-cheat Solver)
+  const { dong_hoc, va_cham_thuc_te } = useMemo(() => {
+    void step_tick;
+    const dt_nay = dang_chay && Object.keys(ghi_de_goc_tay).length === 0 ? dt_buoc_ref.current : 0;
     const kq = giai_dong_hoc(du_an, {
       thoi_gian_giay,
+      dt_giay: dt_nay,
+      goc_tich_luy: goc_tich_luy_ref.current,
+      pha_tich_luy: pha_tich_luy_ref.current,
       ghi_de_goc_tay,
       trang_thai_truoc: trang_thai_truoc_ref.current,
     });
-    trang_thai_truoc_ref.current = kq;
-    return kq;
-  }, [du_an, thoi_gian_giay, ghi_de_goc_tay]);
+    const vc = kiem_tra_va_cham_thuc_te(du_an, kq, ket_qua_z);
+    const bi_chan_buoc = kq.bi_ket || (chan_khi_va_cham && vc.length > 0);
 
-  // Tính tầng Z chống va chạm và phát hiện va chạm vật rắn thực tế theo thời gian thực
-  const ket_qua_z = useMemo(() => giai_tang_z_chong_va_cham(du_an), [du_an]);
-  const va_cham_thuc_te = useMemo(
-    () => kiem_tra_va_cham_thuc_te(du_an, dong_hoc, ket_qua_z),
-    [du_an, dong_hoc, ket_qua_z],
-  );
+    // Chỉ tích lũy góc mới khi KHÔNG bị kẹt ràng buộc/tự hãm và KHÔNG va chạm
+    if (dt_nay > 0 && !bi_chan_buoc) {
+      for (const nd of du_an.nguon_dong) {
+        if (!nd.dang_bat) continue;
+        const omega = (nd.toc_do_rpm * Math.PI * 2) / 60;
+        if (nd.che_do === 'lac_goc') {
+          pha_tich_luy_ref.current[nd.gan_vao] = (pha_tich_luy_ref.current[nd.gan_vao] ?? 0) + omega * dt_nay;
+        } else {
+          goc_tich_luy_ref.current[nd.gan_vao] = (goc_tich_luy_ref.current[nd.gan_vao] ?? 0) + omega * dt_nay * nd.chieu;
+        }
+      }
+    }
 
-  // Tự động dừng khi phát sinh va chạm mới (khi bật "Chặn va chạm")
+    // Lưu trạng thái tham chiếu để lần sau giữ nguyên tư thế khi bị khóa/kẹt
+    if (!bi_chan_buoc || !trang_thai_truoc_ref.current) {
+      trang_thai_truoc_ref.current = kq;
+    }
+    return { dong_hoc: kq, va_cham_thuc_te: vc };
+  }, [du_an, step_tick, thoi_gian_giay, ghi_de_goc_tay, dang_chay, ket_qua_z, chan_khi_va_cham]);
+
+  // Tự động dừng ngay tại điểm kẹt ràng buộc / tự hãm trục vít hoặc va chạm vật rắn
   useEffect(() => {
     const so_moi = va_cham_thuc_te.length;
-    if (chan_khi_va_cham && dang_chay && so_moi > 0 && prev_so_va_cham_ref.current === 0) {
+    if (dong_hoc.bi_ket && dang_chay && !prev_bi_ket_ref.current) {
+      const cd = dong_hoc.chan_doan_ket.find((c) => c.nghiem_trong === 'ket');
+      set_dang_chay(false);
+      hien_thong_bao(
+        cd
+          ? `Đã khóa chuyển động: ${cd.thong_diep}`
+          : 'Đã khóa chuyển động do mất điều kiện lắp ghép.',
+      );
+    } else if (chan_khi_va_cham && dang_chay && so_moi > 0 && prev_so_va_cham_ref.current === 0) {
       const dau = va_cham_thuc_te[0];
       set_dang_chay(false);
       hien_thong_bao(
@@ -240,8 +307,9 @@ export default function App() {
           : `Đã tự dừng do va chạm: ${dau.ten_a} ↔ ${dau.ten_b}`,
       );
     }
+    prev_bi_ket_ref.current = dong_hoc.bi_ket;
     prev_so_va_cham_ref.current = so_moi;
-  }, [va_cham_thuc_te, chan_khi_va_cham, dang_chay, hien_thong_bao]);
+  }, [dong_hoc.bi_ket, dong_hoc.chan_doan_ket, va_cham_thuc_te, chan_khi_va_cham, dang_chay, hien_thong_bao]);
 
   // Ghi nhận vệt quỹ đạo (Trace Path / Locus) — tự reset nhánh nếu bước nhảy bất thường
   useEffect(() => {
@@ -334,9 +402,14 @@ export default function App() {
       ghi_moc_lich_su();
       trang_thai_truoc_ref.current = null;
       lich_su_quy_dao_ref.current = {};
+      goc_tich_luy_ref.current = {};
+      pha_tich_luy_ref.current = {};
+      dt_buoc_ref.current = 0;
+      prev_bi_ket_ref.current = false;
       set_du_an(moi);
       set_bai_mau_dang_mo(id_mau);
       set_thoi_gian_giay(0);
+      set_step_tick(0);
       set_ghi_de_goc_tay({});
       set_cho_ket_noi_tu(null);
       const id_mac_dinh =
@@ -607,6 +680,12 @@ export default function App() {
     thong_so_patch?: Partial<ChiTietCoKhi['thong_so']>,
   ) => {
     ghi_moc_lich_su_thong_so();
+    if (
+      (patch.goc_pha_rad !== undefined || patch.vi_tri !== undefined || patch.vi_tri_z_mm !== undefined) &&
+      trang_thai_truoc_ref.current?.chi_tiet[id]
+    ) {
+      delete trang_thai_truoc_ref.current.chi_tiet[id];
+    }
     set_du_an((prev) => ({
       ...prev,
       chi_tiet: prev.chi_tiet.map((ct) => {
@@ -726,21 +805,102 @@ export default function App() {
 
   const xu_ly_sua_rang_buoc = (id: string, patch: Partial<RangBuocCoKhi>) => {
     ghi_moc_lich_su_thong_so();
+    dt_buoc_ref.current = 0;
     set_du_an((prev) => ({
       ...prev,
       rang_buoc: prev.rang_buoc.map((rb) => (rb.id === id ? { ...rb, ...patch } : rb)),
     }));
+    set_step_tick((prev) => prev + 1);
     xoa_vet_quy_dao();
   };
 
   const xu_ly_xoa_rang_buoc = (id: string) => {
     ghi_moc_lich_su();
+    dt_buoc_ref.current = 0;
     set_du_an((prev) => ({
       ...prev,
       rang_buoc: prev.rang_buoc.filter((rb) => rb.id !== id),
     }));
     if (rang_buoc_chon_id === id) set_rang_buoc_chon_id(null);
+    set_step_tick((prev) => prev + 1);
     xoa_vet_quy_dao();
+  };
+
+  // Chỉnh sửa độc lập từng chốt/lỗ (rx, ry, bán kính, góc chốt, cờ độc lập)
+  const xu_ly_sua_chot = (ct_id: string, cong_id: string, patch: Partial<CongNoi>) => {
+    ghi_moc_lich_su_thong_so();
+    dt_buoc_ref.current = 0;
+    if (trang_thai_truoc_ref.current?.chi_tiet[ct_id]) {
+      delete trang_thai_truoc_ref.current.chi_tiet[ct_id];
+    }
+    set_du_an((prev) => ({
+      ...prev,
+      chi_tiet: prev.chi_tiet.map((ct) => {
+        if (ct.id !== ct_id) return ct;
+        return {
+          ...ct,
+          cong_noi: ct.cong_noi.map((c) => (c.id === cong_id ? { ...c, ...patch } : c)),
+        };
+      }),
+    }));
+    set_step_tick((prev) => prev + 1);
+    set_bai_mau_dang_mo(null);
+    xoa_vet_quy_dao();
+  };
+
+  const xu_ly_di_chuyen_chot = (ct_id: string, cong_id: string, rx: number, ry: number) => {
+    xu_ly_sua_chot(ct_id, cong_id, { rx, ry, doc_lap: true });
+  };
+
+  const xu_ly_cap_nhat_vi_tri_z = (ct_id: string, z_mm: number) => {
+    xu_ly_sua_chi_tiet(ct_id, { vi_tri_z_mm: z_mm });
+  };
+
+  // Quản lý dây thừng / cáp pa-lăng
+  const xu_ly_them_day_thung = () => {
+    ghi_moc_lich_su();
+    const rr_dau = du_an.chi_tiet.find((c) => c.loai === 'rong_roc_cap');
+    const vn_dau = du_an.chi_tiet.find((c) => c.loai === 'vat_nang');
+    const neo_dau = du_an.chi_tiet.find((c) => c.co_dinh && c.id !== rr_dau?.id);
+    const mac_dinh: string[] = [];
+    if (vn_dau) mac_dinh.push(`${vn_dau.id}.moc_treo`);
+    if (rr_dau) mac_dinh.push(`${rr_dau.id}.tam`);
+    if (neo_dau) mac_dinh.push(`${neo_dau.id}.tam`);
+    const day_moi: DayThungCoKhi = {
+      id: tao_id_ngan('day'),
+      ten: `Dây cáp ${(du_an.day_thung?.length ?? 0) + 1}`,
+      cac_diem: mac_dinh,
+      chieu_dai_mm: 480,
+      da_khoa: true,
+    };
+    set_du_an((prev) => ({
+      ...prev,
+      day_thung: [...(prev.day_thung ?? []), day_moi],
+    }));
+    set_bai_mau_dang_mo(null);
+    hien_thong_bao('Đã thêm dây cáp — chọn thêm điểm neo hoặc ròng rọc ở bảng Thông số.');
+  };
+
+  const xu_ly_sua_day_thung = (id: string, patch: Partial<DayThungCoKhi>) => {
+    ghi_moc_lich_su_thong_so();
+    dt_buoc_ref.current = 0;
+    set_du_an((prev) => ({
+      ...prev,
+      day_thung: (prev.day_thung ?? []).map((d) => (d.id === id ? { ...d, ...patch } : d)),
+    }));
+    set_step_tick((prev) => prev + 1);
+    set_bai_mau_dang_mo(null);
+  };
+
+  const xu_ly_xoa_day_thung = (id: string) => {
+    ghi_moc_lich_su();
+    dt_buoc_ref.current = 0;
+    set_du_an((prev) => ({
+      ...prev,
+      day_thung: (prev.day_thung ?? []).filter((d) => d.id !== id),
+    }));
+    set_step_tick((prev) => prev + 1);
+    set_bai_mau_dang_mo(null);
   };
 
   const xu_ly_chon_cong_noi = (ref: string) => {
@@ -779,20 +939,168 @@ export default function App() {
     const thanh = tao_chi_tiet_mac_dinh('thanh_noi', pa, 2);
     thanh.thong_so.chieu_dai = chieu_dai;
     thanh.cong_noi = cap_nhat_cong_noi(thanh);
+    const nhanh_b: 1 | -1 = pb.x >= pa.x ? 1 : -1;
 
     ghi_moc_lich_su();
-    set_du_an((prev) => ({
-      ...prev,
-      chi_tiet: [...prev.chi_tiet, thanh],
-      rang_buoc: [
-        ...prev.rang_buoc,
-        { id: tao_id_ngan('rb'), loai: 'khop_chot', a: cho_ket_noi_tu, b: `${thanh.id}.lo_a`, nhanh_nghiem: 1 },
-        { id: tao_id_ngan('rb'), loai: 'khop_chot', a: `${thanh.id}.lo_b`, b: ref, nhanh_nghiem: 1 },
-      ],
-    }));
+    set_du_an((prev) => {
+      // Nếu cổng đích/nguồn đã có thanh nối khác thì tự động tăng lớp Z để tránh z-fighting trong 3D
+      const so_thanh_co_san = prev.rang_buoc.filter(
+        (r) => r.loai === 'khop_chot' && (r.a === cho_ket_noi_tu || r.b === cho_ket_noi_tu),
+      ).length;
+      if (so_thanh_co_san > 0) {
+        thanh.lop_z = Math.min(4, 2 + so_thanh_co_san);
+      }
+      return {
+        ...prev,
+        chi_tiet: [...prev.chi_tiet, thanh],
+        rang_buoc: [
+          ...prev.rang_buoc,
+          { id: tao_id_ngan('rb'), loai: 'khop_chot', a: cho_ket_noi_tu, b: `${thanh.id}.lo_a`, nhanh_nghiem: 1 },
+          { id: tao_id_ngan('rb'), loai: 'khop_chot', a: `${thanh.id}.lo_b`, b: ref, nhanh_nghiem: nhanh_b },
+        ],
+      };
+    });
     set_cho_ket_noi_tu(null);
     chon_mot_chi_tiet(thanh.id);
     hien_thong_bao(`Đã nối thanh truyền (${chieu_dai} mm).`);
+  };
+
+  // Gộp và khóa cứng các đầu thanh truyền gần nhau vào chung 1 tâm chốt, tự tách lớp Z chống đè mặt
+  const xu_ly_khoa_chot = (id_uu_tien?: string) => {
+    const NGUONG_GOP_MM = 26;
+    const prev = du_an_ref.current;
+    const ung_vien_pin: Array<{ ref: string; ct: ChiTietCoKhi; cong_id: string; pt: ToaDo2D }> = [];
+
+    for (const ct of prev.chi_tiet) {
+      if (ct.loai === 'thanh_noi' || ct.loai === 'truc_tron') continue;
+      if (id_uu_tien && ct.id !== id_uu_tien) {
+        const dang_chon_thanh = prev.chi_tiet.find((x) => x.id === id_uu_tien)?.loai === 'thanh_noi';
+        if (!dang_chon_thanh) continue;
+      }
+      const kq_ct = dong_hoc.chi_tiet[ct.id];
+      for (const c of ct.cong_noi) {
+        if (c.loai !== 'chot') continue;
+        const pt = kq_ct?.cong_the_gioi[c.id];
+        if (pt) {
+          ung_vien_pin.push({ ref: `${ct.id}.${c.id}`, ct, cong_id: c.id, pt });
+        }
+      }
+    }
+
+    if (ung_vien_pin.length === 0) {
+      hien_thong_bao('Hãy chọn bánh quay, tay quay hoặc thanh truyền cần khóa chung chốt.');
+      return;
+    }
+
+    const moi_rb = [...prev.rang_buoc];
+    let so_lien_ket_moi = 0;
+    let so_rb_da_khoa = 0;
+    const cap_lop_z = new Map<string, number>();
+
+    for (const pin of ung_vien_pin) {
+      const ds_rb_hien_co = moi_rb.filter(
+        (r) => r.loai === 'khop_chot' && (r.a === pin.ref || r.b === pin.ref),
+      );
+      const da_noi_ids = new Set(
+        ds_rb_hien_co.map((r) => {
+          const kia = r.a === pin.ref ? r.b : r.a;
+          return tach_tham_chieu(kia).chi_tiet_id;
+        }),
+      );
+
+      // Dò thêm các đầu thanh truyền nằm sát tâm chốt này nhưng chưa được ràng buộc
+      for (const ct of prev.chi_tiet) {
+        if (ct.loai !== 'thanh_noi' || da_noi_ids.has(ct.id)) continue;
+        const kq_t = dong_hoc.chi_tiet[ct.id];
+        if (!kq_t) continue;
+        for (const dau of ['lo_a', 'lo_b'] as const) {
+          const pt_dau = kq_t.cong_the_gioi[dau];
+          if (!pt_dau) continue;
+          const d = Math.hypot(pt_dau.x - pin.pt.x, pt_dau.y - pin.pt.y);
+          if (d <= NGUONG_GOP_MM) {
+            moi_rb.push({
+              id: tao_id_ngan('rb'),
+              loai: 'khop_chot',
+              a: pin.ref,
+              b: `${ct.id}.${dau}`,
+              nhanh_nghiem: 1,
+              khoa_chot: true,
+              da_khoa: true,
+            });
+            da_noi_ids.add(ct.id);
+            so_lien_ket_moi++;
+            break;
+          }
+        }
+      }
+
+      const tat_ca_rb_pin = moi_rb.filter(
+        (r) => r.loai === 'khop_chot' && (r.a === pin.ref || r.b === pin.ref),
+      );
+      if (tat_ca_rb_pin.length >= 2) {
+        for (const rb of tat_ca_rb_pin) {
+          const idx = moi_rb.findIndex((x) => x.id === rb.id);
+          if (idx >= 0 && (!moi_rb[idx].khoa_chot || moi_rb[idx].da_khoa === false)) {
+            moi_rb[idx] = { ...moi_rb[idx], khoa_chot: true, da_khoa: true };
+            so_rb_da_khoa++;
+          }
+        }
+        // Tự động gán lớp Z tách biệt cho từng thanh bám chung chốt
+        const ds_thanh_id = Array.from(da_noi_ids);
+        ds_thanh_id.forEach((tid, idx) => {
+          cap_lop_z.set(tid, Math.min(4, Math.max(pin.ct.lop_z + 1, 2) + idx));
+        });
+      } else if (tat_ca_rb_pin.length === 1 && id_uu_tien) {
+        const idx = moi_rb.findIndex((x) => x.id === tat_ca_rb_pin[0].id);
+        if (idx >= 0 && (!moi_rb[idx].khoa_chot || moi_rb[idx].da_khoa === false)) {
+          moi_rb[idx] = { ...moi_rb[idx], khoa_chot: true, da_khoa: true };
+          so_rb_da_khoa++;
+        }
+      }
+    }
+
+    if (so_lien_ket_moi === 0 && so_rb_da_khoa === 0 && cap_lop_z.size === 0) {
+      hien_thong_bao('Không tìm thấy thêm đầu thanh gần chốt. Đưa đầu thanh sát chốt (<26mm) rồi bấm lại Khóa chốt.');
+      return;
+    }
+
+    ghi_moc_lich_su();
+    set_du_an((cu) => ({
+      ...cu,
+      rang_buoc: moi_rb,
+      chi_tiet: cu.chi_tiet.map((ct) =>
+        cap_lop_z.has(ct.id) ? { ...ct, lop_z: cap_lop_z.get(ct.id)! } : ct,
+      ),
+    }));
+    xoa_vet_quy_dao();
+    if (cap_lop_z.size >= 2) {
+      hien_thong_bao(`Đã khóa chung chốt cho ${cap_lop_z.size} thanh và tự tách lớp Z chống đè mặt 3D.`);
+    } else {
+      hien_thong_bao(`Đã khóa chốt (${so_lien_ket_moi + so_rb_da_khoa} mối nối).`);
+    }
+  };
+
+  const xu_ly_tach_lop_chot = (chi_tiet_id: string) => {
+    const nhom_map = tim_nhom_chot_chung(du_an_ref.current);
+    const cap_lop_z = new Map<string, number>();
+    nhom_map.forEach((nhom) => {
+      if (nhom.chi_tiet_id === chi_tiet_id || nhom.chi_tiet_lien_ket.includes(chi_tiet_id)) {
+        const chu = du_an_ref.current.chi_tiet.find((c) => c.id === nhom.chi_tiet_id);
+        const lop_goc = Math.max((chu?.lop_z ?? 1) + 1, 2);
+        nhom.chi_tiet_lien_ket.forEach((tid, idx) => {
+          cap_lop_z.set(tid, Math.min(4, lop_goc + idx));
+        });
+      }
+    });
+    if (cap_lop_z.size === 0) return;
+    ghi_moc_lich_su();
+    set_du_an((cu) => ({
+      ...cu,
+      chi_tiet: cu.chi_tiet.map((ct) =>
+        cap_lop_z.has(ct.id) ? { ...ct, lop_z: cap_lop_z.get(ct.id)! } : ct,
+      ),
+    }));
+    hien_thong_bao(`Đã tách lớp Z đều cho ${cap_lop_z.size} thanh chung chốt.`);
   };
 
   const xu_ly_bam_chi_tiet_cong_cu = (id: string) => {
@@ -968,7 +1276,10 @@ export default function App() {
   const nguon_chinh = du_an.nguon_dong[0] ?? null;
   const chi_tiet_chon = du_an.chi_tiet.find((c) => c.id === chi_tiet_chon_id) ?? null;
   const rang_buoc_chon = du_an.rang_buoc.find((r) => r.id === rang_buoc_chon_id) ?? null;
-  const goc_scrubber = ((thoi_gian_giay * 60) % 360 + 360) % 360;
+  const goc_dau_vao_rad = nguon_chinh
+    ? (dong_hoc.chi_tiet[nguon_chinh.gan_vao]?.goc_rad ?? 0)
+    : 0;
+  const goc_scrubber = ((((goc_dau_vao_rad * 180) / Math.PI) % 360) + 360) % 360;
 
   const thong_bao_cong_cu = (() => {
     if (thong_bao) return thong_bao;
@@ -1220,6 +1531,16 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => xu_ly_khoa_chot(chi_tiet_chon_id ?? undefined)}
+                className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-[#92400E] bg-[#FEF3C7]/75 transition-colors hover:bg-[#FEF3C7] whitespace-nowrap shrink-0"
+                title="Khóa cứng các thanh truyền gắn vào chung 1 chốt quay và tự tách lớp Z chống đè mặt"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                Khóa chốt
+              </button>
+
+              <button
+                type="button"
                 onClick={() => set_chan_khi_va_cham((v) => !v)}
                 className={`flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   chan_khi_va_cham
@@ -1270,6 +1591,15 @@ export default function App() {
                   on_bam_chi_tiet_cong_cu={xu_ly_bam_chi_tiet_cong_cu}
                   cho_ket_noi_tu={cho_ket_noi_tu}
                   thong_bao_cong_cu={thong_bao_cong_cu}
+                  mat_phang={mat_phang}
+                  on_doi_mat_phang={set_mat_phang}
+                  chot_chon={chot_chon}
+                  on_chon_chot={(c) => {
+                    set_chot_chon(c);
+                    if (c) chon_mot_chi_tiet(c.chi_tiet_id);
+                  }}
+                  on_di_chuyen_chot={xu_ly_di_chuyen_chot}
+                  on_cap_nhat_vi_tri_z={xu_ly_cap_nhat_vi_tri_z}
                 />
               </div>
             )}
@@ -1282,7 +1612,13 @@ export default function App() {
                   dong_hoc={dong_hoc}
                   lich_su_quy_dao={lich_su_quy_dao_ref.current}
                   va_cham_thuc_te={va_cham_thuc_te}
-                  tuy_chon={{ x_ray, phan_lop_z, hien_quy_dao }}
+                  tuy_chon={{ x_ray, phan_lop_z, hien_quy_dao, hien_nen_3d, chot_chon }}
+                  chot_chon={chot_chon}
+                  on_chon_chot={(c) => {
+                    set_chot_chon(c);
+                    if (c) chon_mot_chi_tiet(c.chi_tiet_id);
+                  }}
+                  on_bat_tat_nen={() => set_hien_nen_3d((v) => !v)}
                 />
               </div>
             )}
@@ -1298,12 +1634,20 @@ export default function App() {
             va_cham_thuc_te={va_cham_thuc_te}
             chi_tiet_chon={chi_tiet_chon}
             rang_buoc_chon={rang_buoc_chon}
+            chot_chon={chot_chon}
+            on_chon_chot={set_chot_chon}
+            on_sua_chot={xu_ly_sua_chot}
             on_sua_chi_tiet={xu_ly_sua_chi_tiet}
             on_xoa_chi_tiet={xu_ly_xoa_chi_tiet}
             on_dat_lam_nguon_dong={xu_ly_dat_lam_nguon_dong}
             on_sua_nguon_dong={xu_ly_sua_nguon_dong}
             on_sua_rang_buoc={xu_ly_sua_rang_buoc}
             on_xoa_rang_buoc={xu_ly_xoa_rang_buoc}
+            on_them_day_thung={xu_ly_them_day_thung}
+            on_sua_day_thung={xu_ly_sua_day_thung}
+            on_xoa_day_thung={xu_ly_xoa_day_thung}
+            on_khoa_chot={xu_ly_khoa_chot}
+            on_tach_lop_chot={xu_ly_tach_lop_chot}
             on_dong={() => set_hien_thong_so(false)}
           />
         )}
@@ -1347,12 +1691,20 @@ export default function App() {
                   va_cham_thuc_te={va_cham_thuc_te}
                   chi_tiet_chon={chi_tiet_chon}
                   rang_buoc_chon={rang_buoc_chon}
+                  chot_chon={chot_chon}
+                  on_chon_chot={set_chot_chon}
+                  on_sua_chot={xu_ly_sua_chot}
                   on_sua_chi_tiet={xu_ly_sua_chi_tiet}
                   on_xoa_chi_tiet={xu_ly_xoa_chi_tiet}
                   on_dat_lam_nguon_dong={xu_ly_dat_lam_nguon_dong}
                   on_sua_nguon_dong={xu_ly_sua_nguon_dong}
                   on_sua_rang_buoc={xu_ly_sua_rang_buoc}
                   on_xoa_rang_buoc={xu_ly_xoa_rang_buoc}
+                  on_them_day_thung={xu_ly_them_day_thung}
+                  on_sua_day_thung={xu_ly_sua_day_thung}
+                  on_xoa_day_thung={xu_ly_xoa_day_thung}
+                  on_khoa_chot={xu_ly_khoa_chot}
+                  on_tach_lop_chot={xu_ly_tach_lop_chot}
                   on_dong={() => set_hien_thong_so(false)}
                 />
               </div>
@@ -1384,15 +1736,25 @@ export default function App() {
               </div>
               <input
                 type="range"
-                min={0}
-                max={6}
-                step={0.01}
-                value={(thoi_gian_giay % 6 + 6) % 6}
+                value={goc_scrubber}
                 onChange={(e) => {
+                  const deg = Number(e.target.value);
                   set_dang_chay(false);
                   set_ghi_de_goc_tay({});
-                  set_thoi_gian_giay(Number(e.target.value));
+                  if (nguon_chinh) {
+                    const rad = (deg * Math.PI) / 180;
+                    if (nguon_chinh.che_do === 'lac_goc') {
+                      pha_tich_luy_ref.current[nguon_chinh.gan_vao] = rad;
+                    } else {
+                      goc_tich_luy_ref.current[nguon_chinh.gan_vao] = rad;
+                    }
+                  }
+                  set_step_tick((prev) => prev + 1);
+                  set_thoi_gian_giay(deg / 60);
                 }}
+                min={0}
+                max={360}
+                step={1}
                 className="w-full"
               />
             </div>
@@ -1488,6 +1850,15 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => set_hien_nen_3d((v) => !v)}
+                className={`rounded border px-2.5 py-1.5 text-xs font-medium ${
+                  hien_nen_3d ? 'border-[#0B63B6] bg-[#E8F2FC] text-[#0B63B6]' : 'border-[#D8DFE6] text-[#51606E]'
+                }`}
+              >
+                Nền 3D
+              </button>
+              <button
+                type="button"
                 onClick={() => set_bat_smart_snap((v) => !v)}
                 className={`flex items-center gap-1 rounded border px-2.5 py-1.5 text-xs font-medium ${
                   bat_smart_snap ? 'border-[#0B63B6] bg-[#E8F2FC] text-[#0B63B6]' : 'border-[#D8DFE6] text-[#51606E]'
@@ -1509,8 +1880,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  goc_tich_luy_ref.current = {};
+                  pha_tich_luy_ref.current = {};
+                  dt_buoc_ref.current = 0;
+                  trang_thai_truoc_ref.current = null;
                   set_ghi_de_goc_tay({});
                   set_thoi_gian_giay(0);
+                  set_step_tick((prev) => prev + 1);
                   xoa_vet_quy_dao();
                 }}
                 className="rounded border border-[#D8DFE6] px-2.5 py-1.5 text-xs font-medium text-[#51606E]"
@@ -1678,8 +2054,13 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                goc_tich_luy_ref.current = {};
+                pha_tich_luy_ref.current = {};
+                dt_buoc_ref.current = 0;
+                trang_thai_truoc_ref.current = null;
                 set_ghi_de_goc_tay({});
                 set_thoi_gian_giay(0);
+                set_step_tick((prev) => prev + 1);
                 xoa_vet_quy_dao();
               }}
               className="rounded px-2 py-1 text-xs font-medium text-[#51606E] hover:bg-[#F2F4F7] hover:text-[#17202A] whitespace-nowrap"
@@ -1695,13 +2076,23 @@ export default function App() {
             <input
               type="range"
               min={0}
-              max={6}
-              step={0.01}
-              value={(thoi_gian_giay % 6 + 6) % 6}
+              max={360}
+              step={1}
+              value={goc_scrubber}
               onChange={(e) => {
+                const deg = Number(e.target.value);
                 set_dang_chay(false);
                 set_ghi_de_goc_tay({});
-                set_thoi_gian_giay(Number(e.target.value));
+                if (nguon_chinh) {
+                  const rad = (deg * Math.PI) / 180;
+                  if (nguon_chinh.che_do === 'lac_goc') {
+                    pha_tich_luy_ref.current[nguon_chinh.gan_vao] = rad;
+                  } else {
+                    goc_tich_luy_ref.current[nguon_chinh.gan_vao] = rad;
+                  }
+                }
+                set_step_tick((prev) => prev + 1);
+                set_thoi_gian_giay(deg / 60);
               }}
               className="w-full"
               aria-label="Tua pha chuyển động"
@@ -1759,6 +2150,19 @@ export default function App() {
               }`}
             >
               X-Ray
+            </button>
+
+            <button
+              type="button"
+              onClick={() => set_hien_nen_3d((v) => !v)}
+              title="Bật hoặc tắt mặt bảng và sàn lưới nền phía sau trong khung 3D"
+              className={`rounded border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                hien_nen_3d
+                  ? 'border-[#0B63B6] bg-[#E8F2FC] text-[#0B63B6]'
+                  : 'border-[#D8DFE6] text-[#51606E]'
+              }`}
+            >
+              Nền 3D
             </button>
 
             <button

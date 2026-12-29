@@ -19,6 +19,7 @@ import {
   DANH_MUC_VAT_LIEU,
   tinh_ban_kinh_chia_banh_rang,
   type ChiTietCoKhi,
+  type ChotDangChon,
   type DuAnCoKhi,
   type KetQuaDongHoc,
   type ToaDo2D,
@@ -33,6 +34,8 @@ export interface TuyChonHienThi3D {
   x_ray: boolean;
   phan_lop_z: number; // 0 -> 1 (chế độ tách lớp exploded)
   hien_quy_dao: boolean;
+  hien_nen_3d?: boolean;
+  chot_chon?: ChotDangChon | null;
 }
 
 function kiem_tra_software_gl(): boolean {
@@ -324,19 +327,29 @@ export class TrinhDungHinh3D {
   private nhom_co_cau = new THREE.Group();
   private nhom_co_dinh = new THREE.Group();
   private nhom_day_dai = new THREE.Group();
+  private nhom_day_thung = new THREE.Group();
   private nhom_quy_dao = new THREE.Group();
   private nhom_va_cham = new THREE.Group();
+  private nhom_chot_chon = new THREE.Group();
 
   private map_mesh = new Map<string, THREE.Group>();
   private map_day_dai = new Map<string, THREE.Mesh>();
+  private map_day_thung = new Map<string, THREE.Line>();
   private map_quy_dao = new Map<string, THREE.Line>();
   private ds_marker_va_cham: THREE.Mesh[] = [];
+  private ds_mesh_chot_3d: THREE.Object3D[] = [];
+  private ring_chot_chon!: THREE.Mesh;
+  private chot_chon: ChotDangChon | null = null;
+  private raycaster = new THREE.Raycaster();
   private map_vat_lieu = new Map<VatLieuCoKhi, THREE.MeshStandardMaterial>();
   private vat_lieu_truc: THREE.MeshStandardMaterial;
   private vat_lieu_dong_thau_phu: THREE.MeshStandardMaterial;
   private vat_lieu_day_dai: THREE.MeshStandardMaterial;
   private vat_lieu_de_bang: THREE.MeshStandardMaterial;
   private vat_lieu_va_cham: THREE.MeshBasicMaterial;
+  private san_luoi!: THREE.Mesh;
+  private bang_nen!: THREE.Mesh;
+  private suong_mu!: THREE.Fog;
   private textures: THREE.Texture[] = [];
 
   private chieu_ky_luc = '';
@@ -346,6 +359,7 @@ export class TrinhDungHinh3D {
   private phan_lop_muc_tieu = 0;
   private x_ray = false;
   private hien_quy_dao = true;
+  private hien_nen_3d = true;
   private last_time = performance.now();
 
   constructor(container: HTMLElement) {
@@ -354,7 +368,8 @@ export class TrinhDungHinh3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xe6ebf1);
-    this.scene.fog = new THREE.Fog(0xe6ebf1, 28, 60);
+    this.suong_mu = new THREE.Fog(0xe6ebf1, 28, 60);
+    this.scene.fog = this.suong_mu;
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
@@ -458,24 +473,33 @@ export class TrinhDungHinh3D {
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
     });
-    const san = new THREE.Mesh(san_geo, san_mat);
-    san.position.set(0, -6.5, -1.2);
-    san.rotation.x = -Math.PI / 2;
-    san.receiveShadow = true;
-    this.scene.add(san);
+    this.san_luoi = new THREE.Mesh(san_geo, san_mat);
+    this.san_luoi.position.set(0, -6.5, -1.2);
+    this.san_luoi.rotation.x = -Math.PI / 2;
+    this.san_luoi.receiveShadow = true;
+    this.scene.add(this.san_luoi);
 
     // Bảng lắp ráp đặt tại Z = 0 (mặt trước đúng tại Z = 0)
     const bang_geo = new THREE.BoxGeometry(19.6, 12.8, 0.36);
-    const bang = new THREE.Mesh(bang_geo, this.vat_lieu_de_bang);
-    bang.position.set(0, 0, -0.18);
-    bang.receiveShadow = true;
-    this.scene.add(bang);
+    this.bang_nen = new THREE.Mesh(bang_geo, this.vat_lieu_de_bang);
+    this.bang_nen.position.set(0, 0, -0.18);
+    this.bang_nen.receiveShadow = true;
+    this.scene.add(this.bang_nen);
 
     this.scene.add(this.nhom_co_dinh);
     this.scene.add(this.nhom_co_cau);
     this.scene.add(this.nhom_day_dai);
+    this.scene.add(this.nhom_day_thung);
     this.scene.add(this.nhom_quy_dao);
     this.scene.add(this.nhom_va_cham);
+    this.ring_chot_chon = new THREE.Mesh(
+      new THREE.TorusGeometry(0.32, 0.055, 10, 24),
+      new THREE.MeshBasicMaterial({ color: 0x0284c7, depthTest: false }),
+    );
+    this.ring_chot_chon.visible = false;
+    this.ring_chot_chon.renderOrder = 12;
+    this.nhom_chot_chon.add(this.ring_chot_chon);
+    this.scene.add(this.nhom_chot_chon);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.is_software_gl;
@@ -497,13 +521,16 @@ export class TrinhDungHinh3D {
     this.renderer.setSize(w, h);
   }
 
-  public dat_lai_goc_nhin(che_do: 'phoi_canh' | 'mat_truoc' | 'tren_xuong'): void {
+  public dat_lai_goc_nhin(che_do: 'phoi_canh' | 'mat_truoc' | 'tren_xuong' | 'ben_canh'): void {
     if (che_do === 'mat_truoc') {
       this.camera.position.set(0, 0.1, 18.2);
       this.controls.target.set(0, 0, 0.5);
     } else if (che_do === 'tren_xuong') {
       this.camera.position.set(0.2, 14.5, 7.5);
       this.controls.target.set(0, 0, 0.5);
+    } else if (che_do === 'ben_canh') {
+      this.camera.position.set(16.5, 0.4, 2.2);
+      this.controls.target.set(0, 0, 1.2);
     } else {
       this.camera.position.set(6.5, 5.2, 15.8);
       this.controls.target.set(0, 0, 0.5);
@@ -511,10 +538,35 @@ export class TrinhDungHinh3D {
     this.controls.update();
   }
 
+  public chon_chot_tai_diem(client_x: number, client_y: number): ChotDangChon | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndc = new THREE.Vector2(
+      ((client_x - rect.left) / rect.width) * 2 - 1,
+      -((client_y - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.ds_mesh_chot_3d, false);
+    if (hits.length > 0) {
+      const data = hits[0].object.userData?.chot_ref as ChotDangChon | undefined;
+      if (data) return data;
+    }
+    return null;
+  }
+
   public cap_nhat_tuy_chon(tuy_chon: TuyChonHienThi3D): void {
     this.phan_lop_muc_tieu = tuy_chon.phan_lop_z;
     this.hien_quy_dao = tuy_chon.hien_quy_dao;
     this.nhom_quy_dao.visible = tuy_chon.hien_quy_dao;
+    this.chot_chon = tuy_chon.chot_chon ?? null;
+
+    const hien_nen = tuy_chon.hien_nen_3d !== false;
+    if (this.hien_nen_3d !== hien_nen) {
+      this.hien_nen_3d = hien_nen;
+      this.san_luoi.visible = hien_nen;
+      this.bang_nen.visible = hien_nen;
+      this.scene.fog = hien_nen ? this.suong_mu : null;
+    }
 
     if (this.x_ray !== tuy_chon.x_ray) {
       this.x_ray = tuy_chon.x_ray;
@@ -541,13 +593,16 @@ export class TrinhDungHinh3D {
         lop_z: c.lop_z,
         do_day_mm: c.do_day_mm,
         bu_z_mm: c.bu_z_mm ?? 0,
+        vi_tri_z_mm: c.vi_tri_z_mm,
         dai_truc: c.chieu_dai_truc_tay_mm,
         dai_chot: c.chieu_dai_chot_tay_mm,
         xoay_x: c.xoay_truc_x_do ?? 0,
         xoay_y: c.xoay_truc_y_do ?? (c.lat_mat_3d ? 180 : 0),
+        xoay_z: c.xoay_truc_z_do ?? 0,
         vi_tri_x: Math.round(c.vi_tri.x * 2) / 2,
         vi_tri_y: Math.round(c.vi_tri.y * 2) / 2,
         ts: c.thong_so,
+        cn: c.cong_noi.map((p) => `${p.id}:${p.rx.toFixed(1)},${p.ry.toFixed(1)},${p.ban_kinh_chot ?? ''}`),
       })),
       rb: du_an.rang_buoc.map((r) => ({
         id: r.id,
@@ -555,7 +610,10 @@ export class TrinhDungHinh3D {
         a: r.a,
         b: r.b,
         k: r.kieu_day_dai ?? r.kieu_an_khop,
+        kc: r.khoa_chot ? 1 : 0,
+        dk: r.da_khoa === false ? 0 : 1,
       })),
+      dt: (du_an.day_thung ?? []).map((d) => `${d.id}:${d.cac_diem.join(',')}:${d.chieu_dai_mm}:${d.da_khoa === false ? 0 : 1}`),
     });
   }
 
@@ -962,6 +1020,109 @@ export class TrinhDungHinh3D {
         pin.rotation.x = Math.PI / 2;
         pin.position.z = depth * 0.5 + 0.18;
         group.add(pin);
+
+        const dau = ct.thong_so.dau_cong_tac ?? 'khong';
+        if (dau !== 'khong') {
+          const huong = ct.thong_so.huong_dau_cong_tac ?? 1;
+          const len = Math.max(32, ct.thong_so.chieu_dai_dau_cong_tac ?? 64) * TY_LE_3D;
+          const x_start = s * 0.68;
+          const cum_dau = new THREE.Group();
+          cum_dau.position.z = depth * 0.5;
+          if (huong === -1) {
+            cum_dau.scale.x = -1;
+          }
+
+          if (dau === 'luoi_cua') {
+            const kep = new THREE.Mesh(
+              new THREE.BoxGeometry(0.45, 0.48, depth * 0.68),
+              this.vat_lieu_truc,
+            );
+            kep.position.x = x_start + 0.18;
+            cum_dau.add(kep);
+
+            const blade_shape = new THREE.Shape();
+            const b_start = x_start + 0.34;
+            const b_end = x_start + len;
+            blade_shape.moveTo(b_start, 0.24);
+            blade_shape.lineTo(b_end, 0.14);
+            blade_shape.lineTo(b_end, -0.18);
+            const so_rang = Math.max(5, Math.floor((len - 0.4) / 0.34));
+            const buoc = (b_end - b_start) / so_rang;
+            for (let i = 0; i < so_rang; i++) {
+              const rx = b_end - (i + 0.5) * buoc;
+              const bx = b_end - (i + 1) * buoc;
+              blade_shape.lineTo(rx, -0.38);
+              blade_shape.lineTo(bx, -0.18);
+            }
+            blade_shape.closePath();
+            const blade = new THREE.Mesh(
+              new THREE.ExtrudeGeometry(blade_shape, {
+                depth: Math.max(0.08, depth * 0.18),
+                bevelEnabled: false,
+              }),
+              this.vat_lieu_truc,
+            );
+            blade.position.z = -Math.max(0.04, depth * 0.09);
+            blade.castShadow = true;
+            cum_dau.add(blade);
+          } else if (dau === 'dau_bua') {
+            const shaft_len = len * 0.72;
+            const shaft = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.16, 0.16, shaft_len, 16),
+              this.vat_lieu_truc,
+            );
+            shaft.rotation.z = Math.PI / 2;
+            shaft.position.x = x_start + shaft_len * 0.5;
+            shaft.castShadow = true;
+            cum_dau.add(shaft);
+
+            const head = new THREE.Mesh(
+              new THREE.BoxGeometry(0.72, 1.32, depth * 0.96),
+              this.vat_lieu_dong_thau_phu,
+            );
+            head.position.x = x_start + shaft_len + 0.24;
+            head.castShadow = true;
+            cum_dau.add(head);
+          } else if (dau === 'kim_khau') {
+            const chuck = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.24, 0.22, 0.62, 18),
+              this.vat_lieu_truc,
+            );
+            chuck.rotation.z = Math.PI / 2;
+            chuck.position.x = x_start + 0.28;
+            cum_dau.add(chuck);
+
+            const needle_len = Math.max(0.6, len - 0.52);
+            const needle = new THREE.Mesh(
+              new THREE.ConeGeometry(0.12, needle_len, 14),
+              this.vat_lieu_truc,
+            );
+            needle.rotation.z = -Math.PI / 2;
+            needle.position.x = x_start + 0.52 + needle_len * 0.5;
+            needle.castShadow = true;
+            cum_dau.add(needle);
+          } else if (dau === 'thanh_day') {
+            const rod_len = Math.max(0.5, len - 0.36);
+            const rod = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.17, 0.17, rod_len, 16),
+              this.vat_lieu_truc,
+            );
+            rod.rotation.z = Math.PI / 2;
+            rod.position.x = x_start + rod_len * 0.5;
+            rod.castShadow = true;
+            cum_dau.add(rod);
+
+            const pad = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.54, 0.54, 0.34, 24),
+              this.vat_lieu_dong_thau_phu,
+            );
+            pad.rotation.z = Math.PI / 2;
+            pad.position.x = x_start + rod_len + 0.12;
+            pad.castShadow = true;
+            cum_dau.add(pad);
+          }
+          group.add(cum_dau);
+        }
         break;
       }
 
@@ -1042,14 +1203,66 @@ export class TrinhDungHinh3D {
       }
     }
 
+    // Dựng chốt đồng thau dài đúng tầng Z cho mọi cổng chot / chot_doi và cho phép click chọn trực tiếp trong 3D
+    if (ct.loai !== 'truc_tron') {
+      const z_day = z_info?.z_day_mm ?? 2;
+      const z_dinh_chot = z_info?.z_dinh_chot_mm ?? z_day + ct.do_day_mm + 12;
+      const dai_chot = Math.max(depth + 0.25, (z_dinh_chot - z_day) * TY_LE_3D);
+      const cong_dang_dung = new Set(z_info?.cong_chot_dang_dung ?? []);
+      for (const cong of ct.cong_noi) {
+        if (cong.loai === 'tam') continue;
+        const can_ve_than =
+          ct.loai !== 'tay_quay' &&
+          ct.loai !== 'thanh_noi' &&
+          ct.loai !== 'con_truot' &&
+          (cong_dang_dung.has(cong.id) || cong.doc_lap);
+        const px = cong.rx * TY_LE_3D;
+        const py = -cong.ry * TY_LE_3D;
+        const r_pin = cong.ban_kinh_chot ? Math.max(0.11, Math.min(0.32, cong.ban_kinh_chot * TY_LE_3D * 0.7)) : 0.15;
+        if (can_ve_than) {
+          const stem = new THREE.Mesh(
+            new THREE.CylinderGeometry(r_pin, r_pin, dai_chot, 16),
+            this.vat_lieu_truc,
+          );
+          stem.rotation.x = Math.PI / 2;
+          stem.position.set(px, py, dai_chot * 0.5);
+          stem.userData.chot_ref = { chi_tiet_id: ct.id, cong_id: cong.id };
+          this.ds_mesh_chot_3d.push(stem);
+          group.add(stem);
+
+          const cap = new THREE.Mesh(
+            new THREE.CylinderGeometry(r_pin * 1.45, r_pin * 1.45, 0.08, 18),
+            this.vat_lieu_dong_thau_phu,
+          );
+          cap.rotation.x = Math.PI / 2;
+          cap.position.set(px, py, dai_chot + 0.02);
+          cap.userData.chot_ref = { chi_tiet_id: ct.id, cong_id: cong.id };
+          this.ds_mesh_chot_3d.push(cap);
+          group.add(cap);
+        } else {
+          // Vùng bắt click vô hình nhẹ ngay tại cổng chốt để chọn trực tiếp chốt trên 3D
+          const hit = new THREE.Mesh(
+            new THREE.SphereGeometry(0.24, 8, 8),
+            new THREE.MeshBasicMaterial({ visible: false }),
+          );
+          hit.position.set(px, py, depth + 0.08);
+          hit.userData.chot_ref = { chi_tiet_id: ct.id, cong_id: cong.id };
+          this.ds_mesh_chot_3d.push(hit);
+          group.add(hit);
+        }
+      }
+    }
+
     const xoay_x_do = ct.xoay_truc_x_do ?? 0;
     const xoay_y_do = ct.xoay_truc_y_do ?? (ct.lat_mat_3d ? 180 : 0);
-    if (ct.loai !== 'truc_tron' && (xoay_x_do !== 0 || xoay_y_do !== 0)) {
-      // Dùng hệ trục 2 lớp để xoay nghiêng/lật đúng tâm hình học Z mà vẫn quay mượt quanh trục riêng
+    const xoay_z_do = ct.xoay_truc_z_do ?? 0;
+    if (ct.loai !== 'truc_tron' && (xoay_x_do !== 0 || xoay_y_do !== 0 || xoay_z_do !== 0)) {
+      // Dùng hệ trục 2 lớp để xoay nghiêng/lật đủ 3 trục X, Y, Z đúng tâm hình học
       const outer = new THREE.Group();
       outer.rotation.order = 'XYZ';
       outer.rotation.x = (xoay_x_do * Math.PI) / 180;
       outer.rotation.y = (xoay_y_do * Math.PI) / 180;
+      outer.rotation.z = -(xoay_z_do * Math.PI) / 180;
       const spin_wrap = new THREE.Group();
       spin_wrap.name = 'truc_quay_cuc_bo';
       group.position.z = -depth * 0.5;
@@ -1078,6 +1291,7 @@ export class TrinhDungHinh3D {
     don_nhom(this.nhom_day_dai);
     this.map_mesh.clear();
     this.map_day_dai.clear();
+    this.ds_mesh_chot_3d = [];
 
     // Giải tầng Z chống va chạm TRƯỚC KHI tạo mesh
     this.ket_qua_z = giai_tang_z_chong_va_cham(du_an);
@@ -1242,7 +1456,8 @@ export class TrinhDungHinh3D {
       const la_than_co_dinh =
         ct.loai === 'cam_tru_ranh' ||
         ct.loai === 'bo_dieu_toc_watt' ||
-        ct.loai === 'khop_thoat_neo';
+        ct.loai === 'khop_thoat_neo' ||
+        ct.loai === 'truc_vit_banh_vit';
       const goc_quay_z = la_than_co_dinh ? -ct.goc_pha_rad : -kq.goc_rad;
 
       const spin_wrap = grp.getObjectByName('truc_quay_cuc_bo');
@@ -1292,8 +1507,25 @@ export class TrinhDungHinh3D {
           const len_cam = ct.thong_so.chieu_dai_cam_tru ?? 92;
           pin.position.x = Math.sin(kq.goc_rad) * len_cam * 0.28 * TY_LE_3D;
         }
+      } else if (ct.loai === 'truc_vit_banh_vit') {
+        const so_dau_moi = Math.max(1, ct.thong_so.so_dau_moi ?? 1);
+        const so_rang = Math.max(4, ct.thong_so.so_rang ?? 20);
+        const ty_so = so_dau_moi / so_rang;
+        const wheel_spin = grp.getObjectByName('worm_wheel_spin');
+        if (wheel_spin) {
+          wheel_spin.rotation.z = -(kq.goc_rad - ct.goc_pha_rad) * ty_so;
+        }
+        const worm_shaft_spin = grp.getObjectByName('worm_shaft_spin');
+        if (worm_shaft_spin) {
+          worm_shaft_spin.rotation.x = kq.goc_rad - ct.goc_pha_rad;
+        }
+        const threads_grp = grp.getObjectByName('worm_threads_group');
+        if (threads_grp) {
+          const pha_ren = (((kq.goc_rad - ct.goc_pha_rad) / (Math.PI * 2)) % 1 + 1) % 1;
+          threads_grp.position.x = (pha_ren - 0.5) * 0.32;
+        }
       } else if (ct.loai === 'bo_dieu_toc_watt') {
-        const mo = kq.trang_thai_phu ?? 0.3;
+        const mo = kq.duoc_dan_dong ? (kq.trang_thai_phu ?? 0.08) : 0.08;
         const r_mo = (22 + mo * 24) * TY_LE_3D;
         const y_qua = (8 + mo * 10) * TY_LE_3D;
         const y_top = 36 * TY_LE_3D;
@@ -1373,9 +1605,46 @@ export class TrinhDungHinh3D {
       });
     }
 
-    // Hiển thị các vòng cảnh báo đỏ tại điểm va chạm vật rắn cùng lớp Z
+    // Hiển thị các vòng cảnh báo đỏ tại điểm va chạm vật rắn cùng lớp Z & các khớp/chi tiết đang bị kẹt ràng buộc
+    const diem_do: Array<{ x: number; y: number; z_mm: number; scale_goc: number }> = [];
     const ds_vc = va_cham_thuc_te ?? [];
-    while (this.ds_marker_va_cham.length < ds_vc.length) {
+    for (const vc of ds_vc) {
+      diem_do.push({
+        x: vc.diem_va_cham.x,
+        y: vc.diem_va_cham.y,
+        z_mm: vc.z_giao_mm + 1.8,
+        scale_goc: 1,
+      });
+    }
+    const id_da_ve_ket = new Set<string>();
+    for (const cd of dong_hoc.chan_doan_ket) {
+      if (cd.nghiem_trong !== 'ket') continue;
+      if (cd.diem_ket) {
+        const ref_id = cd.chi_tiet_ids[0];
+        const z_info_ref = ref_id ? this.ket_qua_z?.chi_tiet[ref_id] : undefined;
+        diem_do.push({
+          x: cd.diem_ket.x,
+          y: cd.diem_ket.y,
+          z_mm: (z_info_ref?.z_dinh_mm ?? 18) + 2.5,
+          scale_goc: 1.55,
+        });
+      }
+      for (const cid of cd.chi_tiet_ids) {
+        if (id_da_ve_ket.has(cid)) continue;
+        id_da_ve_ket.add(cid);
+        const kq_c = dong_hoc.chi_tiet[cid];
+        const z_c = this.ket_qua_z?.chi_tiet[cid];
+        if (!kq_c) continue;
+        diem_do.push({
+          x: kq_c.x,
+          y: kq_c.y,
+          z_mm: (z_c?.z_dinh_mm ?? 16) + 1.5,
+          scale_goc: 1.2,
+        });
+      }
+    }
+
+    while (this.ds_marker_va_cham.length < diem_do.length) {
       const mesh = new THREE.Mesh(
         new THREE.TorusGeometry(0.42, 0.065, 10, 24),
         this.vat_lieu_va_cham,
@@ -1387,19 +1656,79 @@ export class TrinhDungHinh3D {
     const pulse = 1 + 0.16 * Math.sin(now * 0.01);
     for (let i = 0; i < this.ds_marker_va_cham.length; i++) {
       const m = this.ds_marker_va_cham[i];
-      if (i < ds_vc.length) {
-        const vc = ds_vc[i];
+      if (i < diem_do.length) {
+        const d = diem_do[i];
         m.visible = true;
         m.position.set(
-          (vc.diem_va_cham.x - this.tam_ban_ve.x) * TY_LE_3D,
-          -(vc.diem_va_cham.y - this.tam_ban_ve.y) * TY_LE_3D,
-          vc.z_giao_mm * TY_LE_3D + 0.18 + this.phan_lop_hien_tai * 1.4,
+          (d.x - this.tam_ban_ve.x) * TY_LE_3D,
+          -(d.y - this.tam_ban_ve.y) * TY_LE_3D,
+          d.z_mm * TY_LE_3D + this.phan_lop_hien_tai * 1.4,
         );
-        m.scale.setScalar(pulse);
+        m.scale.setScalar(d.scale_goc * pulse);
       } else {
         m.visible = false;
       }
     }
+
+    // Cập nhật vòng sáng xanh đánh dấu chốt đang chọn trong 3D
+    if (this.chot_chon) {
+      const kq_ch = dong_hoc.chi_tiet[this.chot_chon.chi_tiet_id];
+      const pt_ch = kq_ch?.cong_the_gioi[this.chot_chon.cong_id];
+      const z_ch = this.ket_qua_z?.chi_tiet[this.chot_chon.chi_tiet_id];
+      if (pt_ch) {
+        this.ring_chot_chon.visible = true;
+        this.ring_chot_chon.position.set(
+          (pt_ch.x - this.tam_ban_ve.x) * TY_LE_3D,
+          -(pt_ch.y - this.tam_ban_ve.y) * TY_LE_3D,
+          ((z_ch?.z_dinh_chot_mm ?? z_ch?.z_dinh_mm ?? 14) + 1.4) * TY_LE_3D + bu_tach_lop,
+        );
+      } else {
+        this.ring_chot_chon.visible = false;
+      }
+    } else {
+      this.ring_chot_chon.visible = false;
+    }
+
+    // Đồng bộ dây thừng / cáp ròng rọc 3D thực tế theo đúng điểm uốn ròng rọc
+    const id_day_hien = new Set<string>();
+    const map_day_kq = dong_hoc.day_thung ?? {};
+    for (const day of du_an.day_thung ?? []) {
+      const kq_day = map_day_kq[day.id];
+      const pts3 = kq_day?.diem_duong_day_3d ?? [];
+      if (pts3.length < 2) continue;
+      id_day_hien.add(day.id);
+      const mau = kq_day?.bi_loi
+        ? 0xc43b29
+        : day.da_khoa === false
+        ? 0x94a3b8
+        : kq_day?.cang_day
+        ? 0x1e293b
+        : 0xd97706;
+      let line = this.map_day_thung.get(day.id);
+      if (!line) {
+        const geo = new THREE.BufferGeometry();
+        const mat = new THREE.LineBasicMaterial({ color: mau });
+        line = new THREE.Line(geo, mat);
+        this.map_day_thung.set(day.id, line);
+        this.nhom_day_thung.add(line);
+      }
+      (line.material as THREE.LineBasicMaterial).color.setHex(mau);
+      const arr = new Float32Array(pts3.length * 3);
+      for (let i = 0; i < pts3.length; i++) {
+        arr[i * 3] = (pts3[i].x - this.tam_ban_ve.x) * TY_LE_3D;
+        arr[i * 3 + 1] = -(pts3[i].y - this.tam_ban_ve.y) * TY_LE_3D;
+        arr[i * 3 + 2] = pts3[i].z * TY_LE_3D + bu_tach_lop * 0.5;
+      }
+      line.geometry.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      line.geometry.computeBoundingSphere();
+    }
+    this.map_day_thung.forEach((line, id) => {
+      if (!id_day_hien.has(id)) {
+        line.geometry.dispose();
+        this.nhom_day_thung.remove(line);
+        this.map_day_thung.delete(id);
+      }
+    });
   }
 
   public ve_mot_khung(): void {

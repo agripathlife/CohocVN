@@ -50,7 +50,17 @@ export type LoaiChiTiet =
   | 'xy_lanh_piston'
   | 'van_truot'
   | 'bo_dieu_toc_watt'
-  | 'phanh_dai_guoc';
+  | 'phanh_dai_guoc'
+  // Nhóm D: Hệ ròng rọc – vật nặng treo
+  | 'vat_nang';
+
+export type MatPhangLamViec = 'XY' | 'XZ' | 'YZ';
+export type TrucChuyenDong = 'X' | 'Y' | 'Z';
+
+export interface ChotDangChon {
+  chi_tiet_id: string;
+  cong_id: string;
+}
 
 export type LoaiRangBuoc =
   | 'dong_tam'
@@ -70,6 +80,8 @@ export type CheDoNguonDong = 'lien_tuc' | 'lac_goc';
 
 export type KieuDonBay = 'thang' | 'chu_l' | 'chu_t';
 
+export type DauCongTacTruot = 'khong' | 'luoi_cua' | 'dau_bua' | 'kim_khau' | 'thanh_day';
+
 export interface ToaDo2D {
   x: number;
   y: number;
@@ -82,6 +94,11 @@ export interface CongNoi {
   // Tọa độ cục bộ (mm) tính từ tâm chi tiết khi góc quay = 0
   rx: number;
   ry: number;
+  // Chốt độc lập: khi true sẽ KHÔNG tự bị kéo theo lúc đổi chiều dài L của thanh chính
+  doc_lap?: boolean;
+  // Bán kính chốt & góc pha chốt riêng (tùy chọn)
+  ban_kinh_chot?: number;
+  goc_chot_do?: number;
 }
 
 export interface ThongSoChiTiet {
@@ -103,15 +120,23 @@ export interface ThongSoChiTiet {
   duong_kinh_puly?: number;
   do_sau_ranh?: number;
   so_bac_puly?: number;
+  kieu_rong_roc?: 'co_dinh' | 'di_dong';
+  // Thông số cho vật nặng treo
+  rong_vat_mm?: number;
+  cao_vat_mm?: number;
   // Thông số cho tay quay / thanh nối / đòn bẩy
   chieu_dai?: number;
   chieu_dai_nhanh?: number;
   kieu_don_bay?: KieuDonBay;
   co_tay_nam?: boolean;
-  // Thông số cho con trượt
+  // Thông số cho con trượt & phụ kiện đầu công tác
   goc_ranh_do?: number;
+  huong_truot_truc?: TrucChuyenDong;
   chieu_dai_ranh?: number;
   kich_thuoc_khoi?: number;
+  dau_cong_tac?: DauCongTacTruot;
+  huong_dau_cong_tac?: 1 | -1;
+  chieu_dai_dau_cong_tac?: number;
   // Thông số cho đĩa cam / cam trụ
   bien_dang_cam?: BienDangCam;
   ban_kinh_co_so?: number;
@@ -171,12 +196,17 @@ export interface ChiTietCoKhi {
   lop_z: number;
   do_day_mm: number;
   co_dinh: boolean;
-  // Ghi đè thủ công từ 2D để tinh chỉnh 3D khít theo thực tế
+  // Ghi đè thủ công từ 2D/3D để tinh chỉnh đầy đủ X, Y, Z & mặt phẳng lắp ghép
+  vi_tri_z_mm?: number;
   bu_z_mm?: number;
   chieu_dai_truc_tay_mm?: number;
   chieu_dai_chot_tay_mm?: number;
   xoay_truc_x_do?: number;
   xoay_truc_y_do?: number;
+  xoay_truc_z_do?: number;
+  mat_phang_lap?: MatPhangLamViec;
+  // Khi false/undefined, đổi chiều dài L của thanh chính giữ nguyên vị trí các chốt độc lập/đã khóa
+  tu_cap_nhat_chot_theo_l?: boolean;
   lat_mat_3d?: boolean;
   thong_so: ThongSoChiTiet;
   cong_noi: CongNoi[];
@@ -191,6 +221,9 @@ export interface RangBuocCoKhi {
   kieu_day_dai?: KieuDayDai;
   do_dai?: number;
   nhanh_nghiem?: 1 | -1;
+  khoa_chot?: boolean;
+  // Mặc định true (mọi mối nối hiện có đều đã khóa truyền động); false = Mở (không truyền động)
+  da_khoa?: boolean;
 }
 
 export interface NguonDongCoKhi {
@@ -205,6 +238,30 @@ export interface NguonDongCoKhi {
   dang_bat: boolean;
 }
 
+export interface DayThungCoKhi {
+  id: string;
+  ten: string;
+  // Chuỗi các điểm theo thứ tự đi dây: [neo_hoac_tay_quay, rong_roc_1, rong_roc_2, ..., vat_nang_hoac_neo]
+  cac_diem: string[];
+  chieu_dai_mm: number;
+  da_khoa?: boolean;
+  mau_sac?: string;
+}
+
+export interface KetQuaDayThung {
+  id: string;
+  chieu_dai_thuc_mm: number;
+  do_chung_mm: number;
+  cang_day: boolean;
+  bi_loi: boolean;
+  ly_do?: string;
+  ty_so_loi_luc: number;
+  luc_cang_n: number;
+  diem_duong_day: ToaDo2D[];
+  diem_duong_day_3d: Array<{ x: number; y: number; z: number }>;
+  huong_keo: 'nang' | 'ha' | 'dung_yen';
+}
+
 export interface DuAnCoKhi {
   phien_ban: '1.1';
   he_don_vi: 'mm';
@@ -215,6 +272,18 @@ export interface DuAnCoKhi {
   rang_buoc: RangBuocCoKhi[];
   nguon_dong: NguonDongCoKhi[];
   theo_doi_quy_dao: string[];
+  day_thung?: DayThungCoKhi[];
+}
+
+export interface ChanDoanKet {
+  rb_id?: string;
+  chi_tiet_ids: string[];
+  tham_so: string;
+  gia_tri_hien_tai: string;
+  khoang_hop_le: string;
+  thong_diep: string;
+  nghiem_trong: 'ket' | 'canh_bao';
+  diem_ket?: ToaDo2D;
 }
 
 export interface KetQuaChiTietDongHoc {
@@ -233,6 +302,7 @@ export interface KetQuaChiTietDongHoc {
   cong_the_gioi: Record<string, ToaDo2D>;
   duoc_dan_dong: boolean;
   canh_bao?: string;
+  bi_ket?: boolean;
 }
 
 export interface KetQuaDongHoc {
@@ -240,6 +310,9 @@ export interface KetQuaDongHoc {
   canh_bao_chung: string[];
   rang_buoc_loi: Record<string, string>;
   diem_quy_dao: Record<string, ToaDo2D>;
+  chan_doan_ket: ChanDoanKet[];
+  bi_ket: boolean;
+  day_thung?: Record<string, KetQuaDayThung>;
 }
 
 export interface ThongTinVatLieu {
@@ -329,7 +402,8 @@ export const DANH_MUC_CHI_TIET: MucThuVienChiTiet[] = [
   { loai: 'puly_tron', ten: 'Puly rãnh V', nhom: 'Đai, Puly & Cáp', mo_ta_ngan: 'Căng dây đai thẳng/chéo' },
   { loai: 'puly_con_bac', ten: 'Puly côn bậc', nhom: 'Đai, Puly & Cáp', mo_ta_ngan: 'Đổi nhiều cấp tốc độ' },
   { loai: 'con_lan_cang_dai', ten: 'Con lăn tăng đơ', nhom: 'Đai, Puly & Cáp', mo_ta_ngan: 'Dẫn hướng & căng đai' },
-  { loai: 'rong_roc_cap', ten: 'Ròng rọc cáp', nhom: 'Đai, Puly & Cáp', mo_ta_ngan: 'Nâng hạ & hệ palăng' },
+  { loai: 'rong_roc_cap', ten: 'Ròng rọc cáp', nhom: 'Đai, Puly & Cáp', mo_ta_ngan: 'Cố định / di động / pa-lăng' },
+  { loai: 'vat_nang', ten: 'Vật nặng treo', nhom: 'Đai, Puly & Cáp', mo_ta_ngan: 'Quả cân kéo cáp theo kg' },
   { loai: 'banh_ma_sat', ten: 'Bánh ma sát', nhom: 'Đai, Puly & Cáp', mo_ta_ngan: 'Truyền động bằng ép tiếp xúc' },
   // Cam, Đòn & Ren
   { loai: 'thanh_noi', ten: 'Thanh truyền', nhom: 'Cam, Đòn & Ren', mo_ta_ngan: 'Tay biên 3 lỗ nối' },
@@ -394,18 +468,44 @@ export const DANH_SACH_CHI_TIET_KHONG_QUAY_DAU_VAO = new Set<LoaiChiTiet>([
   'xy_lanh_piston',
   'van_truot',
   'phanh_dai_guoc',
+  'vat_nang',
 ]);
 
 export function tao_id_ngan(tien_to: string): string {
   return `${tien_to}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-// Tạo cổng nối cục bộ chuẩn theo từng loại chi tiết
-export function cap_nhat_cong_noi(chi_tiet: ChiTietCoKhi): CongNoi[] {
+// Tạo cổng nối cục bộ chuẩn theo từng loại chi tiết (bảo toàn chốt độc lập khi ep_theo_l = false)
+export function cap_nhat_cong_noi(chi_tiet: ChiTietCoKhi, ep_theo_l = false): CongNoi[] {
+  const mau_chuan = tao_cong_noi_mac_dinh(chi_tiet);
+  if (ep_theo_l || chi_tiet.tu_cap_nhat_chot_theo_l === true) {
+    return mau_chuan;
+  }
+  const cu = chi_tiet.cong_noi;
+  if (!cu || cu.length === 0) return mau_chuan;
+  const map_cu = new Map(cu.map((c) => [c.id, c]));
+  return mau_chuan.map((m) => {
+    const c = map_cu.get(m.id);
+    if (!c) return m;
+    if (c.doc_lap) {
+      return { ...m, rx: c.rx, ry: c.ry, doc_lap: true, ban_kinh_chot: c.ban_kinh_chot, goc_chot_do: c.goc_chot_do };
+    }
+    return { ...m, ban_kinh_chot: c.ban_kinh_chot, goc_chot_do: c.goc_chot_do };
+  });
+}
+
+function tao_cong_noi_mac_dinh(chi_tiet: ChiTietCoKhi): CongNoi[] {
   const ts = chi_tiet.thong_so;
   switch (chi_tiet.loai) {
     case 'truc_tron':
       return [{ id: 'tam', ten: 'Tâm trục', loai: 'tam', rx: 0, ry: 0 }];
+    case 'vat_nang': {
+      const h = ts.cao_vat_mm ?? 36;
+      return [
+        { id: 'moc_treo', ten: 'Móc treo cáp', loai: 'chot', rx: 0, ry: -h * 0.5 },
+        { id: 'tam', ten: 'Trọng tâm vật', loai: 'tam', rx: 0, ry: 0 },
+      ];
+    }
     case 'tay_quay': {
       const L = Math.max(20, ts.chieu_dai ?? 55);
       return [
@@ -421,9 +521,11 @@ export function cap_nhat_cong_noi(chi_tiet: ChiTietCoKhi): CongNoi[] {
       const m = ts.mo_dun ?? 4;
       const Z = ts.so_rang ?? 18;
       const r_pitch = (m * Z) / 2;
+      const r_chot = Math.round(r_pitch * 0.6);
       return [
         { id: 'tam', ten: 'Tâm răng', loai: 'tam', rx: 0, ry: 0 },
-        { id: 'chot', ten: 'Chốt lệch tâm', loai: 'chot', rx: Math.round(r_pitch * 0.6), ry: 0 },
+        { id: 'chot', ten: 'Chốt lệch tâm', loai: 'chot', rx: r_chot, ry: 0 },
+        { id: 'chot_doi', ten: 'Chốt đối 180°', loai: 'chot', rx: -r_chot, ry: 0 },
       ];
     }
     case 'banh_rang_trong': {
@@ -469,9 +571,11 @@ export function cap_nhat_cong_noi(chi_tiet: ChiTietCoKhi): CongNoi[] {
     case 'rong_roc_cap':
     case 'banh_ma_sat': {
       const r = (ts.duong_kinh_puly ?? 70) / 2;
+      const r_chot = Math.round(r * 0.55);
       return [
         { id: 'tam', ten: 'Tâm bánh', loai: 'tam', rx: 0, ry: 0 },
-        { id: 'chot', ten: 'Chốt gắn', loai: 'chot', rx: Math.round(r * 0.55), ry: 0 },
+        { id: 'chot', ten: 'Chốt gắn', loai: 'chot', rx: r_chot, ry: 0 },
+        { id: 'chot_doi', ten: 'Chốt đối 180°', loai: 'chot', rx: -r_chot, ry: 0 },
       ];
     }
     case 'thanh_noi': {
@@ -579,9 +683,11 @@ export function cap_nhat_cong_noi(chi_tiet: ChiTietCoKhi): CongNoi[] {
       ];
     case 'banh_da': {
       const r = ts.ban_kinh_banh_da ?? 55;
+      const r_chot = Math.round(r * 0.62);
       return [
         { id: 'tam', ten: 'Tâm bánh đà', loai: 'tam', rx: 0, ry: 0 },
-        { id: 'chot', ten: 'Chốt lệch tâm', loai: 'chot', rx: r * 0.62, ry: 0 },
+        { id: 'chot', ten: 'Chốt lệch tâm', loai: 'chot', rx: r_chot, ry: 0 },
+        { id: 'chot_doi', ten: 'Chốt đối 180°', loai: 'chot', rx: -r_chot, ry: 0 },
       ];
     }
     case 'lo_xo': {
@@ -732,7 +838,11 @@ export function tao_chi_tiet_mac_dinh(
       break;
     case 'rong_roc_cap':
       co_ban.do_day_mm = 13;
-      co_ban.thong_so = { vat_lieu: 'dong_thau', duong_kinh_puly: 56 };
+      co_ban.thong_so = { vat_lieu: 'dong_thau', duong_kinh_puly: 56, kieu_rong_roc: 'co_dinh' };
+      break;
+    case 'vat_nang':
+      co_ban.do_day_mm = 22;
+      co_ban.thong_so = { vat_lieu: 'thep_xuoc', khoi_luong_kg: 10, rong_vat_mm: 34, cao_vat_mm: 36 };
       break;
     case 'banh_ma_sat':
       co_ban.do_day_mm = 14;

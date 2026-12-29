@@ -189,14 +189,54 @@ export function ve_chi_tiet_2d_bo_sung(
 
     case 'rong_roc_cap': {
       const r = (ts.duong_kinh_puly ?? 56) / 2;
+      const di_dong = ts.kieu_rong_roc === 'di_dong';
       return (
         <>
           <circle r={r} fill={vl.mau_2d} stroke={vien} strokeWidth={sw} />
           <circle r={r - 4.5} fill="none" stroke="#1F2933" strokeWidth={2.2} strokeDasharray="5 3" />
           <circle r={r * 0.56} fill="#F8FAFC" stroke={vl.vien_2d} strokeWidth={1} opacity={0.75} />
-          <circle r={6.5} fill="#E2E8F0" stroke={vl.vien_2d} strokeWidth={1.1} />
+          {/* Đánh dấu càng treo ròng rọc (trên = cố định, dưới = di động) */}
+          <rect
+            x={-4}
+            y={di_dong ? 0 : -r - 8}
+            width={8}
+            height={r + 8}
+            rx={3}
+            fill={di_dong ? '#0B63B6' : '#475569'}
+            opacity={0.75}
+          />
+          <circle r={6.5} fill="#E2E8F0" stroke={vien} strokeWidth={1.1} />
           <circle r={3} fill="#334155" />
           <circle cx={Math.round(r * 0.55)} cy={0} r={3.2} fill="#B47012" stroke="#FFFFFF" strokeWidth={1} />
+        </>
+      );
+    }
+
+    case 'vat_nang': {
+      const w = ts.rong_vat_mm ?? 34;
+      const h = ts.cao_vat_mm ?? 36;
+      const kg = ts.khoi_luong_kg ?? 10;
+      return (
+        <>
+          <circle cx={0} cy={-h * 0.5 - 3} r={5.2} fill="none" stroke="#334155" strokeWidth={2.4} />
+          <polygon
+            points={`${-w * 0.36},${-h * 0.5} ${w * 0.36},${-h * 0.5} ${w * 0.52},${h * 0.5} ${-w * 0.52},${h * 0.5}`}
+            fill={vl.mau_2d}
+            stroke={vien}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+          <text
+            x={0}
+            y={4}
+            textAnchor="middle"
+            fontSize={9.5}
+            fontWeight={700}
+            fill="#17202A"
+            className="font-mono"
+          >
+            {kg}kg
+          </text>
         </>
       );
     }
@@ -322,15 +362,41 @@ export function ve_chi_tiet_2d_bo_sung(
 
     case 'truc_vit_banh_vit': {
       const r = tinh_ban_kinh_chia_banh_rang(ct) * 0.82;
+      const so_dau_moi = Math.max(1, ts.so_dau_moi ?? 1);
+      const so_rang = Math.max(4, ts.so_rang ?? 20);
+      const d_goc_vit = (kq?.goc_rad ?? ct.goc_pha_rad) - ct.goc_pha_rad;
+      const goc_banh_deg = ((d_goc_vit * (so_dau_moi / so_rang)) * 180) / Math.PI;
+      const pha_ren = (((d_goc_vit / (Math.PI * 2)) % 1) + 1) % 1;
+      const buoc_px = 12;
+      const offset_ren = pha_ren * buoc_px;
       return (
         <>
-          <circle r={r} fill={vl.mau_2d} stroke={vien} strokeWidth={sw} strokeDasharray="6 3" />
-          <circle r={r * 0.65} fill="#F8FAFC" opacity={0.4} stroke={vl.vien_2d} strokeWidth={1} />
+          <g transform={`rotate(${goc_banh_deg.toFixed(2)})`}>
+            <circle r={r} fill={vl.mau_2d} stroke={vien} strokeWidth={sw} strokeDasharray="6 3" />
+            <circle r={r * 0.65} fill="#F8FAFC" opacity={0.4} stroke={vl.vien_2d} strokeWidth={1} />
+            <line x1={-r * 0.55} y1={0} x2={r * 0.55} y2={0} stroke={vl.vien_2d} strokeWidth={1.6} />
+            <line x1={0} y1={-r * 0.55} x2={0} y2={r * 0.55} stroke={vl.vien_2d} strokeWidth={1.6} />
+            <circle r={6} fill="#E2E8F0" stroke={vien} strokeWidth={1.1} />
+          </g>
+          {/* Hai gối đỡ giữ trục vít cố định nằm ngang */}
+          <rect x={-r * 1.24} y={-r - 20} width={8} height={22} rx={2} fill="#64748B" stroke="#1E293B" strokeWidth={1} />
+          <rect x={r * 1.24 - 8} y={-r - 20} width={8} height={22} rx={2} fill="#64748B" stroke="#1E293B" strokeWidth={1} />
           <rect x={-r * 1.15} y={-r - 16} width={r * 2.3} height={14} rx={4} fill="#C9D2DC" stroke="#334155" strokeWidth={1.3} />
-          {[-24, -12, 0, 12, 24].map((x) => (
-            <line key={x} x1={x - 3} y1={-r - 16} x2={x + 3} y2={-r - 2} stroke="#334155" strokeWidth={1.6} />
-          ))}
-          <circle r={6} fill="#E2E8F0" stroke={vien} strokeWidth={1.1} />
+          {[-2, -1, 0, 1, 2].map((i) => {
+            const x = i * buoc_px + offset_ren - buoc_px * 0.5;
+            if (Math.abs(x) > r * 1.02) return null;
+            return (
+              <line
+                key={i}
+                x1={x - 3}
+                y1={-r - 16}
+                x2={x + 3}
+                y2={-r - 2}
+                stroke="#334155"
+                strokeWidth={1.6}
+              />
+            );
+          })}
         </>
       );
     }

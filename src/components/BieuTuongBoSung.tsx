@@ -77,6 +77,15 @@ export function ve_bieu_tuong_bo_sung(
         </svg>
       );
 
+    case 'vat_nang':
+      return (
+        <svg viewBox="0 0 64 64" className={className} fill="none">
+          <circle cx="32" cy="14" r="5" stroke="#334155" strokeWidth="2.4" />
+          <path d="M20 22 H44 L50 52 H14 Z" fill="#C9D2DC" stroke="#334155" strokeWidth="2.4" strokeLinejoin="round" />
+          <text x="32" y="42" textAnchor="middle" fontSize="13" fontWeight="700" fill="#1E293B">kg</text>
+        </svg>
+      );
+
     case 'bo_hanh_tinh':
       return (
         <svg viewBox="0 0 64 64" className={className} fill="none">

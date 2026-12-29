@@ -1,7 +1,7 @@
 // Bộ kiểm tra va chạm vật rắn cùng lớp Z theo thời gian thực (Đợt 2)
 // Dùng hình học 2D chuẩn xác (tròn & viên nang/đoạn thẳng) + giao khoảng Z thực tế
 
-import { tach_tham_chieu, tinh_ban_kinh_cam } from './bo_giai_dong_hoc';
+import { tach_tham_chieu, tim_nhom_chot_chung, tinh_ban_kinh_cam } from './bo_giai_dong_hoc';
 import {
   tinh_ban_kinh_chia_banh_rang,
   type ChiTietCoKhi,
@@ -244,6 +244,8 @@ function lay_hinh_va_cham(ct: ChiTietCoKhi, kq: KetQuaChiTietDongHoc): HinhVaCha
     }
     case 'bo_dieu_toc_watt':
       return [{ loai: 'tron', cx: x, cy: y, r: 30 }];
+    case 'vat_nang':
+      return [{ loai: 'tron', cx: x, cy: y, r: Math.max(ts.rong_vat_mm ?? 34, ts.cao_vat_mm ?? 36) * 0.45 }];
   }
 }
 
@@ -301,6 +303,17 @@ export function kiem_tra_va_cham_thuc_te(
       cap_bo_qua.add(k);
     }
   }
+
+  // Hai hoặc nhiều thanh truyền / tay đòn dùng chung 1 chốt quay -> KHÔNG bao giờ coi là va chạm khóa đứng
+  const nhom_chot_chung = tim_nhom_chot_chung(du_an);
+  nhom_chot_chung.forEach((nhom) => {
+    const ds = nhom.chi_tiet_lien_ket;
+    for (let i = 0; i < ds.length; i++) {
+      for (let j = i + 1; j < ds.length; j++) {
+        cap_bo_qua.add(key_cap(ds[i], ds[j]));
+      }
+    }
+  });
 
   // Tạo sẵn bản đồ hình va chạm theo thời gian thực
   const map_hinh = new Map<string, HinhVaCham[]>();
